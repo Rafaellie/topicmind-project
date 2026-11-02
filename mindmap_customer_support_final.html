@@ -1,0 +1,875 @@
+<html>
+    <head>
+        <meta charset="utf-8">
+        
+            <script>function neighbourhoodHighlight(params) {
+  // console.log("in nieghbourhoodhighlight");
+  allNodes = nodes.get({ returnType: "Object" });
+  // originalNodes = JSON.parse(JSON.stringify(allNodes));
+  // if something is selected:
+  if (params.nodes.length > 0) {
+    highlightActive = true;
+    var i, j;
+    var selectedNode = params.nodes[0];
+    var degrees = 2;
+
+    // mark all nodes as hard to read.
+    for (let nodeId in allNodes) {
+      // nodeColors[nodeId] = allNodes[nodeId].color;
+      allNodes[nodeId].color = "rgba(200,200,200,0.5)";
+      if (allNodes[nodeId].hiddenLabel === undefined) {
+        allNodes[nodeId].hiddenLabel = allNodes[nodeId].label;
+        allNodes[nodeId].label = undefined;
+      }
+    }
+    var connectedNodes = network.getConnectedNodes(selectedNode);
+    var allConnectedNodes = [];
+
+    // get the second degree nodes
+    for (i = 1; i < degrees; i++) {
+      for (j = 0; j < connectedNodes.length; j++) {
+        allConnectedNodes = allConnectedNodes.concat(
+          network.getConnectedNodes(connectedNodes[j])
+        );
+      }
+    }
+
+    // all second degree nodes get a different color and their label back
+    for (i = 0; i < allConnectedNodes.length; i++) {
+      // allNodes[allConnectedNodes[i]].color = "pink";
+      allNodes[allConnectedNodes[i]].color = "rgba(150,150,150,0.75)";
+      if (allNodes[allConnectedNodes[i]].hiddenLabel !== undefined) {
+        allNodes[allConnectedNodes[i]].label =
+          allNodes[allConnectedNodes[i]].hiddenLabel;
+        allNodes[allConnectedNodes[i]].hiddenLabel = undefined;
+      }
+    }
+
+    // all first degree nodes get their own color and their label back
+    for (i = 0; i < connectedNodes.length; i++) {
+      // allNodes[connectedNodes[i]].color = undefined;
+      allNodes[connectedNodes[i]].color = nodeColors[connectedNodes[i]];
+      if (allNodes[connectedNodes[i]].hiddenLabel !== undefined) {
+        allNodes[connectedNodes[i]].label =
+          allNodes[connectedNodes[i]].hiddenLabel;
+        allNodes[connectedNodes[i]].hiddenLabel = undefined;
+      }
+    }
+
+    // the main node gets its own color and its label back.
+    // allNodes[selectedNode].color = undefined;
+    allNodes[selectedNode].color = nodeColors[selectedNode];
+    if (allNodes[selectedNode].hiddenLabel !== undefined) {
+      allNodes[selectedNode].label = allNodes[selectedNode].hiddenLabel;
+      allNodes[selectedNode].hiddenLabel = undefined;
+    }
+  } else if (highlightActive === true) {
+    // console.log("highlightActive was true");
+    // reset all nodes
+    for (let nodeId in allNodes) {
+      // allNodes[nodeId].color = "purple";
+      allNodes[nodeId].color = nodeColors[nodeId];
+      // delete allNodes[nodeId].color;
+      if (allNodes[nodeId].hiddenLabel !== undefined) {
+        allNodes[nodeId].label = allNodes[nodeId].hiddenLabel;
+        allNodes[nodeId].hiddenLabel = undefined;
+      }
+    }
+    highlightActive = false;
+  }
+
+  // transform the object into an array
+  var updateArray = [];
+  if (params.nodes.length > 0) {
+    for (let nodeId in allNodes) {
+      if (allNodes.hasOwnProperty(nodeId)) {
+        // console.log(allNodes[nodeId]);
+        updateArray.push(allNodes[nodeId]);
+      }
+    }
+    nodes.update(updateArray);
+  } else {
+    // console.log("Nothing was selected");
+    for (let nodeId in allNodes) {
+      if (allNodes.hasOwnProperty(nodeId)) {
+        // console.log(allNodes[nodeId]);
+        // allNodes[nodeId].color = {};
+        updateArray.push(allNodes[nodeId]);
+      }
+    }
+    nodes.update(updateArray);
+  }
+}
+
+function filterHighlight(params) {
+  allNodes = nodes.get({ returnType: "Object" });
+  // if something is selected:
+  if (params.nodes.length > 0) {
+    filterActive = true;
+    let selectedNodes = params.nodes;
+
+    // hiding all nodes and saving the label
+    for (let nodeId in allNodes) {
+      allNodes[nodeId].hidden = true;
+      if (allNodes[nodeId].savedLabel === undefined) {
+        allNodes[nodeId].savedLabel = allNodes[nodeId].label;
+        allNodes[nodeId].label = undefined;
+      }
+    }
+
+    for (let i=0; i < selectedNodes.length; i++) {
+      allNodes[selectedNodes[i]].hidden = false;
+      if (allNodes[selectedNodes[i]].savedLabel !== undefined) {
+        allNodes[selectedNodes[i]].label = allNodes[selectedNodes[i]].savedLabel;
+        allNodes[selectedNodes[i]].savedLabel = undefined;
+      }
+    }
+
+  } else if (filterActive === true) {
+    // reset all nodes
+    for (let nodeId in allNodes) {
+      allNodes[nodeId].hidden = false;
+      if (allNodes[nodeId].savedLabel !== undefined) {
+        allNodes[nodeId].label = allNodes[nodeId].savedLabel;
+        allNodes[nodeId].savedLabel = undefined;
+      }
+    }
+    filterActive = false;
+  }
+
+  // transform the object into an array
+  var updateArray = [];
+  if (params.nodes.length > 0) {
+    for (let nodeId in allNodes) {
+      if (allNodes.hasOwnProperty(nodeId)) {
+        updateArray.push(allNodes[nodeId]);
+      }
+    }
+    nodes.update(updateArray);
+  } else {
+    for (let nodeId in allNodes) {
+      if (allNodes.hasOwnProperty(nodeId)) {
+        updateArray.push(allNodes[nodeId]);
+      }
+    }
+    nodes.update(updateArray);
+  }
+}
+
+function selectNode(nodes) {
+  network.selectNodes(nodes);
+  neighbourhoodHighlight({ nodes: nodes });
+  return nodes;
+}
+
+function selectNodes(nodes) {
+  network.selectNodes(nodes);
+  filterHighlight({nodes: nodes});
+  return nodes;
+}
+
+function highlightFilter(filter) {
+  let selectedNodes = []
+  let selectedProp = filter['property']
+  if (filter['item'] === 'node') {
+    let allNodes = nodes.get({ returnType: "Object" });
+    for (let nodeId in allNodes) {
+      if (allNodes[nodeId][selectedProp] && filter['value'].includes((allNodes[nodeId][selectedProp]).toString())) {
+        selectedNodes.push(nodeId)
+      }
+    }
+  }
+  else if (filter['item'] === 'edge'){
+    let allEdges = edges.get({returnType: 'object'});
+    // check if the selected property exists for selected edge and select the nodes connected to the edge
+    for (let edge in allEdges) {
+      if (allEdges[edge][selectedProp] && filter['value'].includes((allEdges[edge][selectedProp]).toString())) {
+        selectedNodes.push(allEdges[edge]['from'])
+        selectedNodes.push(allEdges[edge]['to'])
+      }
+    }
+  }
+  selectNodes(selectedNodes)
+}</script>
+            <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.2/dist/dist/vis-network.min.css" integrity="sha512-WgxfT5LWjfszlPHXRmBWHkV2eceiWTOBvrKCNbdgDYTHrT2AeLCGbF4sZlZw3UMN3WtL0tGUoIAKsu8mllg/XA==" crossorigin="anonymous" referrerpolicy="no-referrer" />
+            <script src="https://cdnjs.cloudflare.com/ajax/libs/vis-network/9.1.2/dist/vis-network.min.js" integrity="sha512-LnvoEWDFrqGHlHmDD2101OrLcbsfkrzoSpvtSQtxK3RMnRV0eOkhhBN2dXHKRrUU8p2DGRTk35n4O8nWSVe1mQ==" crossorigin="anonymous" referrerpolicy="no-referrer"></script>
+            
+            
+            
+            
+            
+            
+
+        
+<center>
+<h1></h1>
+</center>
+
+<!-- <link rel="stylesheet" href="../node_modules/vis/dist/vis.min.css" type="text/css" />
+<script type="text/javascript" src="../node_modules/vis/dist/vis.js"> </script>-->
+        <link
+          href="https://cdn.jsdelivr.net/npm/bootstrap@5.0.0-beta3/dist/css/bootstrap.min.css"
+          rel="stylesheet"
+          integrity="sha384-eOJMYsd53ii+scO/bJGFsiCZc+5NDVN2yr8+0RDqr0Ql0h+rP48ckxlpbzKgwra6"
+          crossorigin="anonymous"
+        />
+        <script
+          src="https://cdn.jsdelivr.net/npm/bootstrap@5.0.0-beta3/dist/js/bootstrap.bundle.min.js"
+          integrity="sha384-JEW9xMcG8R+pH31jmWH6WWP0WintQrMb4s7ZOdauHnUtxwoG2vI5DkLtS3qm9Ekf"
+          crossorigin="anonymous"
+        ></script>
+
+
+        <center>
+          <h1></h1>
+        </center>
+        <style type="text/css">
+
+             #mynetwork {
+                 width: 100%;
+                 height: 100vh;
+                 background-color: #ffffff;
+                 border: 1px solid lightgray;
+                 position: relative;
+                 float: left;
+             }
+
+             
+
+             
+
+             
+        </style>
+    </head>
+
+
+    <body>
+        <div class="card" style="width: 100%">
+            
+            
+            
+        <style>
+            @import url('https://fonts.googleapis.com/css2?family=Segoe+UI:wght@400;500;600;700&display=swap');
+
+            body, html {
+                margin: 0; padding: 0; width: 100%; height: 100%;
+                background-color: #f8fafc;
+                font-family: 'Segoe UI', Calibri, -apple-system, sans-serif;
+                color: #0f172a;
+                overflow: hidden;
+            }
+
+            #mynetwork {
+                width: 100% !important;
+                height: 100% !important;
+                background-color: #f8fafc;
+                background-image: radial-gradient(circle, #e2e8f0 1.2px, transparent 1.2px);
+                background-size: 24px 24px;
+            }
+
+            /* ---------- Kartu Slider Ambang Batas (Gambar 3.8) ---------- */
+            .tm-slider-card {
+                position: fixed; top: 20px; left: 20px; z-index: 1000;
+                width: 275px; background: #ffffff;
+                border: 1px solid #dce4ec; border-radius: 12px;
+                box-shadow: 0 4px 18px rgba(31, 56, 100, 0.08);
+                padding: 16px 18px;
+            }
+            .tm-slider-header {
+                display: flex; justify-content: space-between; align-items: baseline;
+                margin-bottom: 2px;
+            }
+            .tm-slider-title {
+                font-size: 13.5px; font-weight: 700; color: #1e3a5f;
+            }
+            .tm-slider-val {
+                font-size: 18px; font-weight: 700; color: #1e40af;
+            }
+            .tm-slider-sub {
+                font-size: 11px; color: #64748b; margin-bottom: 8px;
+            }
+            .tm-range-slider {
+                width: 100%; height: 6px; background: #e2e8f0; border-radius: 4px;
+                outline: none; -webkit-appearance: none; margin: 6px 0 12px 0; cursor: pointer;
+            }
+            .tm-range-slider::-webkit-slider-thumb {
+                -webkit-appearance: none; width: 18px; height: 18px;
+                background: #2563eb; border-radius: 50%; cursor: pointer;
+                border: 2px solid #ffffff; box-shadow: 0 1px 4px rgba(0,0,0,0.25);
+            }
+            .tm-card-info {
+                font-size: 11.5px; color: #475569; margin-bottom: 4px; line-height: 1.4;
+            }
+            .tm-card-info b { color: #0f172a; }
+            .tm-checkbox-label {
+                display: flex; align-items: center; gap: 8px; font-size: 12px;
+                font-weight: 600; color: #1e293b; margin: 10px 0 12px 0; cursor: pointer;
+            }
+            .tm-checkbox-label input { cursor: pointer; accent-color: #2563eb; width: 15px; height: 15px; }
+            .tm-btn-primary {
+                width: 100%; background: #ffffff; border: 1.5px solid #2563eb;
+                color: #1d4ed8; font-size: 12px; font-weight: 600; padding: 7px 12px;
+                border-radius: 7px; cursor: pointer; transition: all 0.15s ease;
+            }
+            .tm-btn-primary:hover {
+                background: #eff6ff; border-color: #1d4ed8;
+            }
+            .tm-card-instructions {
+                font-size: 10.5px; color: #64748b; line-height: 1.4;
+                margin-top: 10px; border-top: 1px solid #f1f5f9; padding-top: 8px;
+            }
+
+            /* ---------- Panel Legenda Visual (Gambar 3.8) ---------- */
+            .tm-legend-card {
+                position: fixed; bottom: 20px; left: 20px; z-index: 1000;
+                background: #ffffff; border: 1px solid #dce4ec; border-radius: 10px;
+                box-shadow: 0 4px 18px rgba(31, 56, 100, 0.08);
+                padding: 11px 15px; font-size: 11px; color: #334155;
+                display: flex; flex-direction: column; gap: 6px;
+            }
+            .tm-legend-item { display: flex; align-items: center; gap: 9px; }
+
+            /* ---------- Tombol & Panel Wawasan AI (Top-Right) ---------- */
+            .tm-ai-btn {
+                position: fixed; top: 20px; right: 20px; z-index: 1000;
+                background: linear-gradient(135deg, #1e3a8a 0%, #2563eb 100%);
+                color: #ffffff; border: none; padding: 9px 18px; border-radius: 20px;
+                font-weight: 600; font-size: 12.5px; cursor: pointer;
+                box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35);
+                display: flex; align-items: center; gap: 8px;
+                transition: transform 0.15s, box-shadow 0.15s;
+            }
+            .tm-ai-btn:hover {
+                transform: translateY(-1px); box-shadow: 0 6px 18px rgba(37, 99, 235, 0.45);
+            }
+
+            .tm-ai-panel {
+                display: none; position: fixed; top: 68px; right: 20px;
+                width: 380px; max-height: calc(100vh - 90px); overflow-y: auto;
+                background: #ffffff; border: 1px solid #dce4ec; border-radius: 14px;
+                box-shadow: 0 10px 32px rgba(15, 23, 42, 0.16); z-index: 1000;
+                padding: 18px 20px; animation: tmSlideInRight 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+            }
+            @keyframes tmSlideInRight {
+                from { transform: translateX(20px); opacity: 0; }
+                to { transform: translateX(0); opacity: 1; }
+            }
+            .tm-ai-header {
+                display: flex; justify-content: space-between; align-items: flex-start;
+                border-bottom: 1px solid #f1f5f9; padding-bottom: 10px; margin-bottom: 12px;
+            }
+            .tm-ai-title {
+                font-size: 14.5px; font-weight: 700; color: #0f172a;
+                display: flex; align-items: center; gap: 6px;
+            }
+            .tm-ai-subtitle { font-size: 11px; color: #64748b; margin-top: 2px; }
+            .tm-ai-close {
+                font-size: 20px; font-weight: bold; color: #94a3b8; cursor: pointer;
+                line-height: 16px; transition: color 0.15s;
+            }
+            .tm-ai-close:hover { color: #1e293b; }
+            .tm-ai-section { margin-bottom: 13px; }
+            .tm-ai-sec-title {
+                font-size: 11px; font-weight: 700; color: #1e3a8a;
+                text-transform: uppercase; letter-spacing: 0.5px; margin-bottom: 5px;
+            }
+            .tm-ai-sec-body {
+                font-size: 12px; color: #334155; line-height: 1.55;
+                background: #f8fafc; padding: 9px 12px; border-radius: 8px;
+                border: 1px solid #e2e8f0;
+            }
+            .tm-ai-sec-body ul { margin: 0; padding-left: 18px; }
+            .tm-ai-sec-body li { margin-bottom: 4px; }
+
+            /* ---------- Jendela Modal Detail Tema (Gambar 3.9) ---------- */
+            .tm-modal {
+                display: none; position: fixed; z-index: 2000; left: 0; top: 0;
+                width: 100%; height: 100%; overflow: auto;
+                background-color: rgba(15, 23, 42, 0.45);
+                backdrop-filter: blur(2px);
+                animation: tmFadeIn 0.15s ease;
+            }
+            @keyframes tmFadeIn { from { opacity: 0; } to { opacity: 1; } }
+
+            .tm-modal-content {
+                background: #ffffff; color: #0f172a; margin: 4% auto;
+                border: 1px solid #dce4ec; border-radius: 14px;
+                width: 92%; max-width: 660px; overflow: hidden;
+                box-shadow: 0 20px 48px -10px rgba(15, 23, 42, 0.35);
+                padding: 24px 28px; font-family: 'Segoe UI', Calibri, sans-serif;
+            }
+            .tm-modal-top {
+                display: flex; justify-content: space-between; align-items: flex-start;
+                margin-bottom: 16px;
+            }
+            .tm-modal-title-row {
+                display: flex; align-items: center; gap: 10px;
+            }
+            .tm-modal-cluster-dot {
+                width: 14px; height: 14px; border-radius: 50%; display: inline-block;
+            }
+            .tm-modal-title {
+                font-size: 20px; font-weight: 700; color: #0f172a; margin: 0;
+            }
+            .tm-modal-sub {
+                font-size: 12px; color: #64748b; margin-top: 4px;
+            }
+            .tm-modal-close {
+                color: #64748b; font-size: 22px; font-weight: bold; cursor: pointer;
+                line-height: 18px; transition: color 0.15s ease;
+            }
+            .tm-modal-close:hover { color: #0f172a; }
+
+            .tm-sec-label {
+                font-size: 11px; font-weight: 700; text-transform: uppercase;
+                color: #475569; letter-spacing: 0.5px; margin: 16px 0 6px 0;
+            }
+            .tm-modal-desc-text {
+                font-size: 13.5px; color: #1e293b; line-height: 1.5; margin: 0 0 12px 0;
+            }
+            .tm-pills-row {
+                display: flex; flex-wrap: wrap; gap: 7px; margin-bottom: 14px;
+            }
+            .tm-pill-badge {
+                background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1;
+                border-radius: 9999px; padding: 3px 12px; font-size: 12px; font-weight: 500;
+            }
+
+            .tm-conns-table {
+                width: 100%; border-collapse: collapse; margin-bottom: 14px;
+            }
+            .tm-conn-row {
+                display: flex; justify-content: space-between; align-items: center;
+                padding: 5px 0; font-size: 12.5px; border-bottom: 1px solid #f1f5f9;
+            }
+            .tm-conn-name { color: #1e293b; font-weight: 500; }
+            .tm-conn-val { color: #0f172a; font-weight: 600; font-family: monospace; font-size: 12px; }
+            .tm-conn-muted { color: #94a3b8 !important; }
+            .tm-conn-muted .tm-conn-name { color: #64748b; }
+            .tm-conn-muted .tm-conn-val { color: #94a3b8; font-weight: 400; }
+
+            .tm-quotes-list {
+                display: flex; flex-direction: column; gap: 8px; margin-bottom: 12px;
+                max-height: 240px; overflow-y: auto; padding-right: 4px;
+            }
+            .tm-quote-card {
+                background: #f8fafc; border: 1px solid #e2e8f0; border-left: 4px solid #2563eb;
+                border-radius: 7px; padding: 9px 12px; font-size: 12.5px; color: #1e293b;
+                line-height: 1.45; display: flex; align-items: flex-start; gap: 8px;
+            }
+            .tm-quote-badge {
+                background: #1e3a8a; color: #ffffff; font-size: 10.5px; font-weight: 700;
+                padding: 2px 7px; border-radius: 4px; flex-shrink: 0; margin-top: 1px;
+            }
+            .tm-quote-text { flex-grow: 1; }
+
+            .tm-btn-more {
+                background: #ffffff; border: 1px solid #cbd5e1; color: #2563eb;
+                font-size: 12px; font-weight: 600; padding: 6px 14px; border-radius: 7px;
+                cursor: pointer; margin-bottom: 12px; display: inline-block;
+            }
+            .tm-btn-more:hover { background: #f8fafc; }
+
+            .tm-disclaimer-box {
+                background: #fffbeb; border: 1px solid #fde68a; border-radius: 7px;
+                padding: 9px 13px; font-size: 11px; color: #92400e; line-height: 1.4;
+                margin-top: 6px;
+            }
+        </style>
+
+        <!-- Kartu Slider Ambang Batas (Gambar 3.8) -->
+        <div class="tm-slider-card">
+            <div class="tm-slider-header">
+                <span class="tm-slider-title">Ambang co-occurrence (&tau;)</span>
+                <span class="tm-slider-val" id="slider-val-disp">0.15</span>
+            </div>
+            <div class="tm-slider-sub">Sisi hanya tampil jika J(a,b) &ge; &tau;</div>
+            <input type="range" id="thresh-slider" class="tm-range-slider"
+                   min="0.0" max="0.6" step="0.01" value="0.15" />
+            <div class="tm-card-info">
+                Sisi co-occurrence tampil: <b id="edge-count-live">0</b> dari <b id="edge-count-total">1</b>
+            </div>
+            <div class="tm-card-info" id="theme-status-text">Semua tema punya sisi co-occurrence</div>
+            <label class="tm-checkbox-label">
+                <input type="checkbox" id="chk-show-labels" checked /> Tampilkan nilai J pada sisi
+            </label>
+            <button id="btn-fit-view" class="tm-btn-primary">Pusatkan tampilan</button>
+            <div class="tm-card-instructions">
+                Klik simpul untuk melihat deskripsi tema dan kutipan respons asli. Seret untuk memindah, gulir untuk zoom.
+            </div>
+        </div>
+
+        <!-- Panel Legenda Visual (Gambar 3.8) -->
+        <div class="tm-legend-card">
+            <div class="tm-legend-item">
+                <span style="font-size: 13px; color: #1e40af;">&#9679; &#8226;</span>
+                <span>Ukuran simpul &prop; frekuensi tema</span>
+            </div>
+            <div class="tm-legend-item">
+                <span style="font-weight: 900; color: #2563eb; font-size: 14px;">&#9644;&#9644;</span>
+                <span>Tebal sisi &prop; Jaccard J</span>
+            </div>
+            <div class="tm-legend-item">
+                <span style="color: #cbd5e1; font-weight: bold;">&mdash;&mdash;</span>
+                <span>Sisi abu-abu: hierarki akar &rarr; tema</span>
+            </div>
+            <div class="tm-legend-item">
+                <span style='color:#2563eb; font-size:14px;'>&#9679;</span> <span style='color:#16a34a; font-size:14px;'>&#9679;</span> <span style='color:#d97706; font-size:14px;'>&#9679;</span> <span style='color:#9333ea; font-size:14px;'>&#9679;</span>
+                <span>Warna simpul: klaster tema</span>
+            </div>
+        </div>
+
+        <!-- Tombol & Panel Wawasan AI (Top-Right) -->
+        <button id="aiInsightBtn" class="tm-ai-btn">
+            <span>&#10024; Wawasan Tematik AI</span>
+        </button>
+
+        <div id="aiInsightPanel" class="tm-ai-panel">
+            <div class="tm-ai-header">
+                <div>
+                    <div class="tm-ai-title">&#10024; Wawasan Tematik AI</div>
+                    <div class="tm-ai-subtitle">Sintesis cerdas berbasis topologi graf & tema dominan</div>
+                </div>
+                <span id="aiInsightClose" class="tm-ai-close">&times;</span>
+            </div>
+
+            <div class="tm-ai-section">
+                <div class="tm-ai-sec-title">&#128204; Ringkasan Eksekutif</div>
+                <div class="tm-ai-sec-body">
+                    Berdasarkan analisis kualitatif terhadap 27 respons survei, teridentifikasi 5 tema utama yang merefleksikan aspirasi responden. Isu paling dominan berpusat pada tema &#x27;Kualitas Layanan Pelanggan&#x27; yang disuarakan oleh 18 responden (66.7% dari keseluruhan data), serta diikuti oleh tema &#x27;Penyelesaian Masalah&#x27; dengan 5 respons (18.5%).
+                </div>
+            </div>
+
+            <div class="tm-ai-section">
+                <div class="tm-ai-sec-title">&#128279; Pola Hubungan Kunci</div>
+                <div class="tm-ai-sec-body">
+                    Keterkaitan tematik paling signifikan terjadi antara &#x27;Kualitas Layanan Pelanggan&#x27; dan &#x27;Penyelesaian Masalah&#x27; dengan indeks kemiripan Jaccard J = 0.11 (disebutkan secara bersamaan oleh 2 responden). Pola ini mengindikasikan bahwa responden yang menyoroti Kualitas Layanan Pelanggan memiliki kecenderungan tinggi untuk turut mengaitkannya dengan persoalan Penyelesaian Masalah.
+                </div>
+            </div>
+
+            <div class="tm-ai-section">
+                <div class="tm-ai-sec-title">&#128161; Rekomendasi Aksi Strategis</div>
+                <div class="tm-ai-sec-body">
+                    <ul><li>Prioritaskan penanganan pada pilar &#x27;Kualitas Layanan Pelanggan&#x27; sebagai area fokus intervensi utama.</li><li>Terapkan pendekatan integratif yang menautkan kebijakan antara &#x27;Kualitas Layanan Pelanggan&#x27; dan &#x27;Penyelesaian Masalah&#x27;.</li><li>Pantau secara berkala aspirasi sekunder pada klaster &#x27;Penyelesaian Masalah&#x27; guna mencegah eskalasi keluhan.</li></ul>
+                </div>
+            </div>
+
+            <div class="tm-ai-section">
+                <div class="tm-ai-sec-title">&#128202; Metrik Graf Inti</div>
+                <div class="tm-ai-sec-body">
+                    <div>&bull; Total Tanggapan: <b>27 respons</b></div>
+                    <div>&bull; Tema Utama: <b>5 tema</b></div>
+                    <div>&bull; Sisi Aktif (&ge; &tau;): <b id="ai-active-edges">0 relasi</b></div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Jendela Modal Detail Tema (Gambar 3.9) -->
+        <div id="quoteModal" class="tm-modal">
+            <div class="tm-modal-content">
+                <div class="tm-modal-top">
+                    <div>
+                        <div class="tm-modal-title-row">
+                            <span id="modalClusterDot" class="tm-modal-cluster-dot"></span>
+                            <h2 id="modalTitle" class="tm-modal-title">Nama Tema</h2>
+                        </div>
+                        <div id="modalSubtitle" class="tm-modal-sub">0 dari 0 respons (0%) &middot; ID tema T0</div>
+                    </div>
+                    <span id="modalCloseBtn" class="tm-modal-close">&times;</span>
+                </div>
+
+                <div class="tm-sec-label">DESKRIPSI TEMA (DARI LLM)</div>
+                <p id="modalDesc" class="tm-modal-desc-text"></p>
+
+                <div class="tm-sec-label">SUB-TEMA</div>
+                <div id="modalSubthemes" class="tm-pills-row"></div>
+
+                <div class="tm-sec-label">TEMA YANG SERING MUNCUL BERSAMA</div>
+                <div id="modalConnections" class="tm-conns-table"></div>
+
+                <div class="tm-sec-label">KUTIPAN RESPONS ASLI</div>
+                <div id="modalQuotes" class="tm-quotes-list"></div>
+                <button id="modalMoreQuotesBtn" class="tm-btn-more" style="display:none;">Tampilkan semua</button>
+
+                <div class="tm-disclaimer-box">
+                    Data demonstrasi fiktif untuk memperagakan tampilan akhir. Kutipan diambil dari data asli berdasarkan associated_response_ids, bukan ditulis ulang oleh LLM.
+                </div>
+            </div>
+        </div>
+        
+<div id="mynetwork" class="card-body"></div>
+        </div>
+
+        
+        
+
+        <script type="text/javascript">
+
+              // initialize global variables.
+              var edges;
+              var nodes;
+              var allNodes;
+              var allEdges;
+              var nodeColors;
+              var originalNodes;
+              var network;
+              var container;
+              var options, data;
+              var filter = {
+                  item : '',
+                  property : '',
+                  value : []
+              };
+
+              
+
+              
+
+              // This method is responsible for drawing the graph, returns the drawn network
+              function drawGraph() {
+                  var container = document.getElementById('mynetwork');
+
+                  
+
+                  // parsing and collecting nodes and edges from the python
+                  nodes = new vis.DataSet([{"borderWidth": 2, "color": {"background": "#2563eb", "border": "#1d4ed8", "highlight": {"background": "#3b82f6", "border": "#ffffff"}}, "font": {"bold": {"color": "#1e293b"}, "color": "#1e293b", "face": "Segoe UI, Calibri, Arial, sans-serif", "size": 12, "vadjust": 0}, "id": "T1", "label": "Kualitas\nLayanan\nPelanggan", "shape": "ellipse", "size": 50, "title": "\u003cdiv style=\u0027font-family:Segoe UI,sans-serif; padding:5px; max-width:260px;\u0027\u003e\u003cb style=\u0027color:#1e3a8a; font-size:13px;\u0027\u003eKualitas Layanan Pelanggan\u003c/b\u003e\u003cbr/\u003e\u003cspan style=\u0027color:#64748b; font-size:11px;\u0027\u003e18 respons (66.7%)\u003c/span\u003e\u003cbr/\u003e\u003cp style=\u0027color:#334155; font-size:11.5px; margin:4px 0;\u0027\u003eUlasan positif mengenai kinerja, keramahan, dan profesionalisme staf layanan pelanggan.\u003c/p\u003e\u003cspan style=\u0027color:#475569; font-size:10.5px;\u0027\u003e\u003cb\u003eSub-tema:\u003c/b\u003e Keramahan staf, Kepuasan layanan, Komunikasi yang baik\u003c/span\u003e\u003c/div\u003e"}, {"borderWidth": 2, "color": {"background": "#16a34a", "border": "#15803d", "highlight": {"background": "#22c55e", "border": "#ffffff"}}, "font": {"bold": {"color": "#1e293b"}, "color": "#1e293b", "face": "Segoe UI, Calibri, Arial, sans-serif", "size": 12, "vadjust": 0}, "id": "T2", "label": "Penyelesaian\nMasalah", "shape": "ellipse", "size": 32.96296296296296, "title": "\u003cdiv style=\u0027font-family:Segoe UI,sans-serif; padding:5px; max-width:260px;\u0027\u003e\u003cb style=\u0027color:#1e3a8a; font-size:13px;\u0027\u003ePenyelesaian Masalah\u003c/b\u003e\u003cbr/\u003e\u003cspan style=\u0027color:#64748b; font-size:11px;\u0027\u003e5 respons (18.5%)\u003c/span\u003e\u003cbr/\u003e\u003cp style=\u0027color:#334155; font-size:11.5px; margin:4px 0;\u0027\u003eUmpan balik tentang efektivitas dan kecepatan staf dalam menyelesaikan masalah pelanggan.\u003c/p\u003e\u003cspan style=\u0027color:#475569; font-size:10.5px;\u0027\u003e\u003cb\u003eSub-tema:\u003c/b\u003e Solusi yang akurat, Kecepatan penanganan masalah\u003c/span\u003e\u003c/div\u003e"}, {"borderWidth": 2, "color": {"background": "#d97706", "border": "#b45309", "highlight": {"background": "#f59e0b", "border": "#ffffff"}}, "font": {"bold": {"color": "#1e293b"}, "color": "#1e293b", "face": "Segoe UI, Calibri, Arial, sans-serif", "size": 12, "vadjust": 0}, "id": "T3", "label": "Aksesibilitas\ndan Kontak", "shape": "ellipse", "size": 30.37037037037037, "title": "\u003cdiv style=\u0027font-family:Segoe UI,sans-serif; padding:5px; max-width:260px;\u0027\u003e\u003cb style=\u0027color:#1e3a8a; font-size:13px;\u0027\u003eAksesibilitas dan Kontak\u003c/b\u003e\u003cbr/\u003e\u003cspan style=\u0027color:#64748b; font-size:11px;\u0027\u003e4 respons (14.8%)\u003c/span\u003e\u003cbr/\u003e\u003cp style=\u0027color:#334155; font-size:11.5px; margin:4px 0;\u0027\u003eMasukan terkait kemudahan menghubungi layanan pelanggan dan pembaruan nomor kontak.\u003c/p\u003e\u003cspan style=\u0027color:#475569; font-size:10.5px;\u0027\u003e\u003cb\u003eSub-tema:\u003c/b\u003e Aksesibilitas panggilan, Pembaruan nomor kontak di aplikasi\u003c/span\u003e\u003c/div\u003e"}, {"borderWidth": 2, "color": {"background": "#9333ea", "border": "#7e22ce", "highlight": {"background": "#a855f7", "border": "#ffffff"}}, "font": {"bold": {"color": "#1e293b"}, "color": "#1e293b", "face": "Segoe UI, Calibri, Arial, sans-serif", "size": 12, "vadjust": 0}, "id": "T4", "label": "Ketidakpuasan\nLayanan", "shape": "ellipse", "size": 24, "title": "\u003cdiv style=\u0027font-family:Segoe UI,sans-serif; padding:5px; max-width:260px;\u0027\u003e\u003cb style=\u0027color:#1e3a8a; font-size:13px;\u0027\u003eKetidakpuasan Layanan\u003c/b\u003e\u003cbr/\u003e\u003cspan style=\u0027color:#64748b; font-size:11px;\u0027\u003e1 respons (3.7%)\u003c/span\u003e\u003cbr/\u003e\u003cp style=\u0027color:#334155; font-size:11.5px; margin:4px 0;\u0027\u003eKeluhan terkait buruknya dukungan pelanggan dan penanganan masalah yang kurang optimal.\u003c/p\u003e\u003cspan style=\u0027color:#475569; font-size:10.5px;\u0027\u003e\u003cb\u003eSub-tema:\u003c/b\u003e Dukungan pelanggan yang buruk\u003c/span\u003e\u003c/div\u003e"}, {"borderWidth": 2, "color": {"background": "#0891b2", "border": "#0e7490", "highlight": {"background": "#06b6d4", "border": "#ffffff"}}, "font": {"bold": {"color": "#1e293b"}, "color": "#1e293b", "face": "Segoe UI, Calibri, Arial, sans-serif", "size": 12, "vadjust": 0}, "id": "T5", "label": "Pengalaman\nPenjual", "shape": "ellipse", "size": 24, "title": "\u003cdiv style=\u0027font-family:Segoe UI,sans-serif; padding:5px; max-width:260px;\u0027\u003e\u003cb style=\u0027color:#1e3a8a; font-size:13px;\u0027\u003ePengalaman Penjual\u003c/b\u003e\u003cbr/\u003e\u003cspan style=\u0027color:#64748b; font-size:11px;\u0027\u003e1 respons (3.7%)\u003c/span\u003e\u003cbr/\u003e\u003cp style=\u0027color:#334155; font-size:11.5px; margin:4px 0;\u0027\u003ePengalaman buruk yang dialami pelanggan terkait pesanan dari penjual akhir-akhir ini.\u003c/p\u003e\u003cspan style=\u0027color:#475569; font-size:10.5px;\u0027\u003e\u003cb\u003eSub-tema:\u003c/b\u003e Pengalaman buruk dengan penjual\u003c/span\u003e\u003c/div\u003e"}, {"borderWidth": 3, "color": {"background": "#1e3a5f", "border": "#0f2744", "highlight": {"background": "#2a4d7a", "border": "#ffffff"}}, "fixed": true, "font": {"bold": {"color": "#ffffff"}, "color": "#ffffff", "face": "Segoe UI, Calibri, Arial, sans-serif", "size": 14, "vadjust": 0}, "id": "ROOT", "label": "Customer Support Feedback Analysis\n(27 respons)", "shape": "ellipse", "size": 56, "title": "\u003cdiv style=\u0027font-family:Segoe UI,sans-serif; padding:5px; max-width:260px;\u0027\u003e\u003cb style=\u0027color:#1e3a8a; font-size:13px;\u0027\u003eCustomer Support Feedback Analysis\u003c/b\u003e\u003cbr/\u003e\u003cspan style=\u0027color:#64748b; font-size:11px;\u0027\u003e27 respons (100.0%)\u003c/span\u003e\u003cbr/\u003e\u003cp style=\u0027color:#334155; font-size:11.5px; margin:4px 0;\u0027\u003ePusat Topik Hasil Analisis Survei\u003c/p\u003e\u003cspan style=\u0027color:#475569; font-size:10.5px;\u0027\u003e\u003cb\u003eSub-tema:\u003c/b\u003e -\u003c/span\u003e\u003c/div\u003e", "x": 0, "y": 0}]);
+                  edges = new vis.DataSet([{"color": "#cbd5e1", "dashes": false, "from": "T1", "smooth": true, "title": "Sisi Hierarkis: Simpul Akar \u2192 Tema", "to": "ROOT", "value": 1.0, "width": 1.4}, {"color": "#cbd5e1", "dashes": false, "from": "T2", "smooth": true, "title": "Sisi Hierarkis: Simpul Akar \u2192 Tema", "to": "ROOT", "value": 1.0, "width": 1.4}, {"color": "#cbd5e1", "dashes": false, "from": "T3", "smooth": true, "title": "Sisi Hierarkis: Simpul Akar \u2192 Tema", "to": "ROOT", "value": 1.0, "width": 1.4}, {"color": "#cbd5e1", "dashes": false, "from": "T4", "smooth": true, "title": "Sisi Hierarkis: Simpul Akar \u2192 Tema", "to": "ROOT", "value": 1.0, "width": 1.4}, {"color": "#cbd5e1", "dashes": false, "from": "T5", "smooth": true, "title": "Sisi Hierarkis: Simpul Akar \u2192 Tema", "to": "ROOT", "value": 1.0, "width": 1.4}, {"color": "rgba(37, 99, 235, 0.75)", "font": {"align": "horizontal", "background": "#ffffff", "color": "#1e3a8a", "face": "Segoe UI, sans-serif", "size": 11, "strokeWidth": 0}, "from": "T1", "hidden": true, "label": "0.11", "smooth": true, "title": "Jaccard J = 0.111", "to": "T2", "value": 0.1111, "width": 2.0}]);
+
+                  nodeColors = {};
+                  allNodes = nodes.get({ returnType: "Object" });
+                  for (nodeId in allNodes) {
+                    nodeColors[nodeId] = allNodes[nodeId].color;
+                  }
+                  allEdges = edges.get({ returnType: "Object" });
+                  // adding nodes and edges to the graph
+                  data = {nodes: nodes, edges: edges};
+
+                  var options = {"nodes": {"borderWidth": 2, "shadow": {"enabled": true, "color": "rgba(31,56,100,0.15)", "size": 6, "x": 1, "y": 2}}, "edges": {"smooth": {"type": "continuous", "roundness": 0.25}, "hoverWidth": 2.0}, "physics": {"barnesHut": {"gravitationalConstant": -4000, "centralGravity": 0.24, "springLength": 200, "springConstant": 0.045, "damping": 0.88, "avoidOverlap": 0.5}, "maxVelocity": 50, "minVelocity": 0.6, "solver": "barnesHut", "enabled": true, "stabilization": {"enabled": true, "iterations": 450, "updateInterval": 25, "fit": true}}, "interaction": {"hover": true, "tooltipDelay": 120, "hideEdgesOnDrag": false, "navigationButtons": false, "keyboard": false}};
+
+                  
+
+
+                  
+
+                  network = new vis.Network(container, data, options);
+
+                  
+
+                  
+
+                  
+
+
+                  
+
+                  return network;
+
+              }
+              drawGraph();
+        </script>
+    
+        <script>
+        var tmData = {"nodes": {"T1": {"id": "T1", "label": "Kualitas Layanan Pelanggan", "node_type": "theme", "description": "Ulasan positif mengenai kinerja, keramahan, dan profesionalisme staf layanan pelanggan.", "subthemes": ["Keramahan staf", "Kepuasan layanan", "Komunikasi yang baik"], "response_count": 18, "total_responses": 27, "percentage": 66.7, "quotes": [{"id": 0, "row_index": 0, "text": "Gud job...nice guy..."}, {"id": 2, "row_index": 2, "text": "customer care high authority is very good and polite ,solve my problem in a good and effective manner, provide me accurate information about my quaries"}, {"id": 3, "row_index": 3, "text": "Good communication"}, {"id": 4, "row_index": 4, "text": "Very good response customer Care service very good"}, {"id": 5, "row_index": 5, "text": "i am very happy with the customer service who attended my call she very polite & professional \\\"appreciate\\\""}, {"id": 6, "row_index": 6, "text": "Polite person very nice to talking"}, {"id": 9, "row_index": 9, "text": "Thanks for slove my problem nd customer service also good"}, {"id": 10, "row_index": 10, "text": "satisfaction satisfied with customer care excusitive.."}, {"id": 12, "row_index": 12, "text": "Nice exicutive tq"}, {"id": 13, "row_index": 13, "text": "Affective and good"}, {"id": 14, "row_index": 14, "text": "Very good solution provide by staff, Good gesture keep it up"}, {"id": 15, "row_index": 15, "text": "Very very good ??????"}, {"id": 17, "row_index": 17, "text": "Fantastic and Very good."}, {"id": 19, "row_index": 19, "text": "Customer support to me Helpful"}, {"id": 24, "row_index": 24, "text": "Shopzilla customer service very very good thank you you Shopzilla"}, {"id": 26, "row_index": 26, "text": "I am really happy with your service. Thank You!"}, {"id": 27, "row_index": 27, "text": "Great job by customer excutiveI'm happy for it"}, {"id": 28, "row_index": 28, "text": "My all doubts solved thak you sir"}], "cluster": 0, "color": "#2563eb", "connections": [{"target": "T2", "target_name": "Penyelesaian Masalah", "weight": 0.1111, "count": 2, "above_tau": false}]}, "T2": {"id": "T2", "label": "Penyelesaian Masalah", "node_type": "theme", "description": "Umpan balik tentang efektivitas dan kecepatan staf dalam menyelesaikan masalah pelanggan.", "subthemes": ["Solusi yang akurat", "Kecepatan penanganan masalah"], "response_count": 5, "total_responses": 27, "percentage": 18.5, "quotes": [{"id": 2, "row_index": 2, "text": "customer care high authority is very good and polite ,solve my problem in a good and effective manner, provide me accurate information about my quaries"}, {"id": 9, "row_index": 9, "text": "Thanks for slove my problem nd customer service also good"}, {"id": 22, "row_index": 22, "text": "Kindly reduce the time to resolve the issue"}, {"id": 23, "row_index": 23, "text": "Regarding Refund issue updates are not fair. Sortout asap earlier."}, {"id": 29, "row_index": 29, "text": "Try to take ownership to resolve the problem"}], "cluster": 1, "color": "#16a34a", "connections": [{"target": "T1", "target_name": "Kualitas Layanan Pelanggan", "weight": 0.1111, "count": 2, "above_tau": false}]}, "T3": {"id": "T3", "label": "Aksesibilitas dan Kontak", "node_type": "theme", "description": "Masukan terkait kemudahan menghubungi layanan pelanggan dan pembaruan nomor kontak.", "subthemes": ["Aksesibilitas panggilan", "Pembaruan nomor kontak di aplikasi"], "response_count": 4, "total_responses": 27, "percentage": 14.8, "quotes": [{"id": 1, "row_index": 1, "text": "Instruction the customer care persons to not put the call on hold for more than 5 minutes."}, {"id": 8, "row_index": 8, "text": "Make calling more accessible and easily approachable"}, {"id": 18, "row_index": 18, "text": "Make it easy to reach to executive"}, {"id": 20, "row_index": 20, "text": "Please update the customer support number in Shopzilla Mobile App."}], "cluster": 2, "color": "#d97706", "connections": []}, "T4": {"id": "T4", "label": "Ketidakpuasan Layanan", "node_type": "theme", "description": "Keluhan terkait buruknya dukungan pelanggan dan penanganan masalah yang kurang optimal.", "subthemes": ["Dukungan pelanggan yang buruk"], "response_count": 1, "total_responses": 27, "percentage": 3.7, "quotes": [{"id": 21, "row_index": 21, "text": "No need.very poor in supporting the customer"}], "cluster": 3, "color": "#9333ea", "connections": []}, "T5": {"id": "T5", "label": "Pengalaman Penjual", "node_type": "theme", "description": "Pengalaman buruk yang dialami pelanggan terkait pesanan dari penjual akhir-akhir ini.", "subthemes": ["Pengalaman buruk dengan penjual"], "response_count": 1, "total_responses": 27, "percentage": 3.7, "quotes": [{"id": 25, "row_index": 25, "text": "Worst seller recently experience from few recent orders"}], "cluster": 4, "color": "#0891b2", "connections": []}, "ROOT": {"id": "ROOT", "label": "Customer Support Feedback Analysis", "node_type": "root", "description": "Pusat Topik Hasil Analisis Survei", "subthemes": [], "response_count": 27, "total_responses": 27, "percentage": 100.0, "quotes": [], "cluster": null, "color": "#1e3a5f", "connections": []}}, "tau": 0.15, "root_id": "ROOT", "total_responses": 27, "total_co_edges": 1};
+
+        document.addEventListener("DOMContentLoaded", function() {
+            var slider = document.getElementById("thresh-slider");
+            var disp = document.getElementById("slider-val-disp");
+            var chkLabels = document.getElementById("chk-show-labels");
+            var btnFit = document.getElementById("btn-fit-view");
+            var edgeCountLive = document.getElementById("edge-count-live");
+            var themeStatusText = document.getElementById("theme-status-text");
+            var aiEdgeCount = document.getElementById("ai-active-edges");
+
+            var modal = document.getElementById("quoteModal");
+            var modalCloseBtn = document.getElementById("modalCloseBtn");
+            var moreQuotesBtn = document.getElementById("modalMoreQuotesBtn");
+
+            var aiBtn = document.getElementById("aiInsightBtn");
+            var aiPanel = document.getElementById("aiInsightPanel");
+            var aiClose = document.getElementById("aiInsightClose");
+
+            var currentModalQuotes = [];
+
+            // 1. Slider ambang batas tau (real-time edge pruning)
+            function updateEdgesVisibility() {
+                if (typeof edges === 'undefined' || !slider) return;
+                var thresh = parseFloat(slider.value);
+                if (disp) disp.innerText = thresh.toFixed(2);
+
+                var showLabels = chkLabels ? chkLabels.checked : true;
+                var visibleCo = 0;
+                var connectedThemes = {};
+
+                edges.get().forEach(function(edge) {
+                    var isHierarchical = edge.title && edge.title.indexOf("Hierarkis") !== -1;
+                    if (isHierarchical) {
+                        // Sisi hierarkis selalu tampil tanpa label
+                        edges.update({id: edge.id, hidden: false, label: ""});
+                    } else {
+                        var val = Number(edge.value || 0);
+                        var isVisible = val >= thresh;
+                        var labelText = (showLabels && isVisible) ? val.toFixed(2) : "";
+                        edges.update({id: edge.id, hidden: !isVisible, label: labelText});
+                        if (isVisible) {
+                            visibleCo += 1;
+                            connectedThemes[edge.from] = true;
+                            connectedThemes[edge.to] = true;
+                        }
+                    }
+                });
+
+                if (edgeCountLive) edgeCountLive.innerText = visibleCo;
+                if (aiEdgeCount) aiEdgeCount.innerText = visibleCo + " relasi";
+
+                // Hitung tema mandiri / tanpa sisi co-occurrence
+                var standaloneCount = 0;
+                Object.keys(tmData.nodes).forEach(function(nid) {
+                    if (tmData.nodes[nid].node_type === "theme" && !connectedThemes[nid]) {
+                        standaloneCount += 1;
+                    }
+                });
+
+                if (themeStatusText) {
+                    if (standaloneCount === 0) {
+                        themeStatusText.innerText = "Semua tema punya sisi co-occurrence";
+                    } else {
+                        themeStatusText.innerText = standaloneCount + " tema berdiri sendiri";
+                    }
+                }
+            }
+
+            if (slider) slider.addEventListener("input", updateEdgesVisibility);
+            if (chkLabels) chkLabels.addEventListener("change", updateEdgesVisibility);
+
+            if (btnFit && typeof network !== 'undefined') {
+                btnFit.addEventListener("click", function() {
+                    network.fit({ animation: { duration: 500, easingFunction: "easeInOutQuad" } });
+                });
+            }
+
+            // 2. AI Insight Panel Toggle
+            if (aiBtn && aiPanel) {
+                aiBtn.addEventListener("click", function() {
+                    var isShown = aiPanel.style.display === "block";
+                    aiPanel.style.display = isShown ? "none" : "block";
+                });
+            }
+            if (aiClose && aiPanel) {
+                aiClose.addEventListener("click", function() {
+                    aiPanel.style.display = "none";
+                });
+            }
+
+            // 3. Jendela Modal Detail Tema (Gambar 3.9)
+            if (typeof network !== 'undefined') {
+                network.on("click", function(params) {
+                    if (!params.nodes || params.nodes.length === 0) return;
+                    var nodeId = params.nodes[0];
+                    if (nodeId === tmData.root_id) return; // Klik simpul akar tidak membuka modal
+
+                    var data = tmData.nodes[nodeId];
+                    if (!data) return;
+
+                    var thresh = slider ? parseFloat(slider.value) : tmData.tau;
+
+                    document.getElementById("modalClusterDot").style.background = data.color || "#2563eb";
+                    document.getElementById("modalTitle").innerText = data.label;
+                    document.getElementById("modalSubtitle").innerText =
+                        data.response_count + " dari " + data.total_responses + " respons (" +
+                        data.percentage + "%) · ID tema " + data.id;
+
+                    document.getElementById("modalDesc").innerText =
+                        data.description || "Porsi praktikum, studi kasus, dan proyek berbasis masalah nyata.";
+
+                    // Sub-tema
+                    var subDiv = document.getElementById("modalSubthemes");
+                    subDiv.innerHTML = "";
+                    if (data.subthemes && data.subthemes.length > 0) {
+                        data.subthemes.forEach(function(st) {
+                            var span = document.createElement("span");
+                            span.className = "tm-pill-badge";
+                            span.innerText = st;
+                            subDiv.appendChild(span);
+                        });
+                    } else {
+                        subDiv.innerHTML = "<span style='color:#94a3b8; font-size:12px;'>Tidak ada sub-tema khusus.</span>";
+                    }
+
+                    // Tema yang sering muncul bersama
+                    var connDiv = document.getElementById("modalConnections");
+                    connDiv.innerHTML = "";
+                    var conns = data.connections || [];
+                    if (conns.length > 0) {
+                        conns.forEach(function(c) {
+                            var row = document.createElement("div");
+                            var isAbove = Number(c.weight) >= thresh;
+                            row.className = "tm-conn-row" + (isAbove ? "" : " tm-conn-muted");
+
+                            var labelText = c.target_name || (tmData.nodes[c.target] ? tmData.nodes[c.target].label : c.target);
+                            var valText = "J = " + Number(c.weight).toFixed(2) + " · " + (c.count || "-") + " bersama";
+                            if (!isAbove) {
+                                valText += " (di bawah &tau;)";
+                            }
+
+                            row.innerHTML = "<span class='tm-conn-name'>" + labelText + "</span>" +
+                                            "<span class='tm-conn-val'>" + valText + "</span>";
+                            connDiv.appendChild(row);
+                        });
+                    } else {
+                        connDiv.innerHTML = "<div style='color:#94a3b8; font-size:12px; padding:4px 0;'>Tidak ada relasi kemunculan bersama terdeteksi.</div>";
+                    }
+
+                    // Kutipan Respons Asli
+                    currentModalQuotes = data.quotes || [];
+                    renderQuotesList(false);
+
+                    modal.style.display = "block";
+                });
+            }
+
+            function renderQuotesList(showAll) {
+                var quotesDiv = document.getElementById("modalQuotes");
+                quotesDiv.innerHTML = "";
+                var limit = showAll ? currentModalQuotes.length : Math.min(5, currentModalQuotes.length);
+
+                for (var i = 0; i < limit; i++) {
+                    var q = currentModalQuotes[i];
+                    var card = document.createElement("div");
+                    card.className = "tm-quote-card";
+                    card.innerHTML = "<span class='tm-quote-badge'>R" + q.id + "</span>" +
+                                     "<span class='tm-quote-text'>" + q.text + "</span>";
+                    quotesDiv.appendChild(card);
+                }
+
+                if (moreQuotesBtn) {
+                    if (!showAll && currentModalQuotes.length > 5) {
+                        moreQuotesBtn.style.display = "inline-block";
+                        moreQuotesBtn.innerText = "Tampilkan semua (" + currentModalQuotes.length + ")";
+                    } else {
+                        moreQuotesBtn.style.display = "none";
+                    }
+                }
+            }
+
+            if (moreQuotesBtn) {
+                moreQuotesBtn.addEventListener("click", function() {
+                    renderQuotesList(true);
+                });
+            }
+
+            if (modalCloseBtn && modal) {
+                modalCloseBtn.addEventListener("click", function() {
+                    modal.style.display = "none";
+                });
+            }
+            window.addEventListener("click", function(e) {
+                if (e.target === modal) modal.style.display = "none";
+            });
+
+            // Jalankan inisialisasi awal
+            setTimeout(updateEdgesVisibility, 200);
+        });
+        </script>
+        
+</body>
+</html>

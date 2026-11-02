@@ -1,0 +1,5 @@
+google-genai
+pandas
+networkx
+pyvis
+ipython

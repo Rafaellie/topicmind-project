@@ -1,0 +1,119 @@
+{
+  "themes": [
+    {
+      "theme_id": "T1",
+      "theme_name": "Kualitas Pengajaran dan Kurikulum",
+      "description": "Evaluasi terhadap cara mengajar dosen, kejelasan modul praktikum, dan relevansi materi pembelajaran dengan kebutuhan industri.",
+      "subthemes": [
+        "Kompetensi dan keramahan dosen",
+        "Relevansi materi dengan industri",
+        "Kejelasan modul praktikum laboratorium"
+      ],
+      "associated_response_ids": [
+        2,
+        5,
+        9
+      ]
+    },
+    {
+      "theme_id": "T2",
+      "theme_name": "Fasilitas Fisik dan Kenyamanan Ruangan",
+      "description": "Kondisi kelayakan sarana prasarana fisik kampus, termasuk laboratorium, pendingin ruangan, ruang olahraga, dan kebersihan.",
+      "subthemes": [
+        "Kualitas fasilitas laboratorium komputer",
+        "Kenyamanan suhu AC di ruang kelas",
+        "Perawatan fasilitas olahraga dan kebersihan toilet"
+      ],
+      "associated_response_ids": [
+        0,
+        1,
+        8
+      ]
+    },
+    {
+      "theme_id": "T3",
+      "theme_name": "Koneksi Internet dan Jaringan",
+      "description": "Keluhan dan kebutuhan peningkatan stabilitas serta kecepatan koneksi internet dan WiFi di lingkungan kampus.",
+      "subthemes": [
+        "Keandalan WiFi perpustakaan pada jam sibuk",
+        "Peningkatan koneksi internet di gedung perkuliahan"
+      ],
+      "associated_response_ids": [
+        0,
+        4
+      ]
+    },
+    {
+      "theme_id": "T4",
+      "theme_name": "Layanan dan Fasilitas Perpustakaan",
+      "description": "Kondisi layanan sistem digital perpustakaan, koleksi buku cetak, serta fasilitas penunjang di area perpustakaan.",
+      "subthemes": [
+        "Pembaruan koleksi buku fisik",
+        "Kualitas sistem perpustakaan online",
+        "Dukungan koneksi internet di perpustakaan"
+      ],
+      "associated_response_ids": [
+        3,
+        4
+      ]
+    },
+    {
+      "theme_id": "T5",
+      "theme_name": "Administrasi dan Penjadwalan Perkuliahan",
+      "description": "Aspek tata kelola jadwal akademik perkuliahan dan efektivitas pelayanan staf administrasi kepada mahasiswa.",
+      "subthemes": [
+        "Jadwal kuliah yang bertabrakan",
+        "Kecepatan dan responsivitas layanan administrasi"
+      ],
+      "associated_response_ids": [
+        1,
+        6
+      ]
+    },
+    {
+      "theme_id": "T6",
+      "theme_name": "Layanan Kantin Kampus",
+      "description": "Kualitas kebersihan makanan dan keberagaman pilihan menu yang ditawarkan oleh kantin kampus.",
+      "subthemes": [
+        "Kebersihan dan higienitas makanan",
+        "Variasi pilihan menu"
+      ],
+      "associated_response_ids": [
+        7
+      ]
+    }
+  ],
+  "edges": [
+    {
+      "source": "T2",
+      "target": "T3",
+      "weight": 0.25
+    },
+    {
+      "source": "T2",
+      "target": "T5",
+      "weight": 0.25
+    },
+    {
+      "source": "T3",
+      "target": "T4",
+      "weight": 0.3333
+    }
+  ],
+  "metadata": {
+    "library": "TopicMind",
+    "version": "0.2.0",
+    "model_name": "gemini-3.8-flash",
+    "embedding_model": "gemini-embedding-001",
+    "co_threshold": 0.15,
+    "merge_threshold": 0.8,
+    "temperature": 0.2,
+    "batch_size": 50,
+    "max_retries": 3,
+    "n_responses": 10,
+    "n_themes": 6,
+    "n_edges": 3,
+    "survey_title": "Evaluasi Fasilitas & Perkuliahan Kampus",
+    "executed_at": "2026-10-22T10:33:46+00:00"
+  }
+}

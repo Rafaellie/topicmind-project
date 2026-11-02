@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "topicmind"
+version = "0.1.0"
+description = "Library Python untuk Ekstraksi Tematik dan Visualisasi Mind Map Otomatis pada Hasil Survei"
+authors = [{ name = "Rafaellie", email = "2372043@maranatha.ac.id" }]
+dependencies = [
+    "google-genai",
+    "pandas",
+    "numpy",
+    "networkx",
+    "pyvis",
+    "ipython"
+]
+requires-python = ">=3.9"
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["topicmind*"]

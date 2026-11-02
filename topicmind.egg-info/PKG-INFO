@@ -1,0 +1,11 @@
+Metadata-Version: 2.4
+Name: topicmind
+Version: 0.1.0
+Summary: Library Python untuk Ekstraksi Tematik dan Visualisasi Mind Map Otomatis pada Hasil Survei
+Author-email: Rafaellie <2372043@maranatha.ac.id>
+Requires-Python: >=3.9
+Requires-Dist: google-genai
+Requires-Dist: pandas
+Requires-Dist: networkx
+Requires-Dist: pyvis
+Requires-Dist: ipython
