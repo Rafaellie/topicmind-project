@@ -1,5 +1,5 @@
 """
-Modul Perenderan Visualisasi Mind Map (Tahap 4).
+Modul Perenderan Visualisasi Mind Map (Tahap 5).
 
 Tanggung jawab modul ini adalah mengubah objek graf NetworkX menjadi dokumen
 HTML interaktif mandiri: menambahkan simpul akar beserta sisi hierarkis,
@@ -7,17 +7,12 @@ menentukan klaster tema untuk pewarnaan, menghitung tata letak dengan
 algoritma fisika Barnes-Hut, serta menyisipkan JavaScript untuk slider ambang
 tau, jendela modal detail tema beserta kutipan respons asli, dan
 AI-Generated Insight Panel untuk sintesis wawasan cerdas berbasis graf.
-
-Rancangan antarmuka mengikuti purwarupa tampilan keluaran pada subbab 3.5:
-- Kartu kendali ambang batas co-occurrence (tau) di kiri atas (Gambar 3.8).
-- Panel legenda visual di kiri bawah (Gambar 3.8).
-- Tombol dan panel interaktif Wawasan Tematik AI (AI Insights) di kanan atas.
-- Jendela modal detail tema dan kutipan respons asli (Gambar 3.9).
 """
 
 import html as html_lib
 import json
 import os
+import re
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import networkx as nx
@@ -59,7 +54,9 @@ class MindMapVisualizer:
     detail tema dan kutipan respons asli (Gambar 3.8 & 3.9), serta AI-Generated Insight Panel.
     """
 
-    def __init__(self, height: str = "1200px", width: str = "100%"):
+    def __init__(self, height: str = "760px", width: str = "100%"):
+        # ``height`` hanya menentukan tinggi bingkai (iframe) saat show_inline() di
+        # notebook. Kanvas graf selalu mengisi seluruh jendela/bingkai (100vh).
         self.height = height
         self.width = width
 
@@ -75,7 +72,9 @@ class MindMapVisualizer:
         meta: Optional[Dict[str, Any]] = None,
         insights: Optional[Dict[str, Any]] = None,
     ) -> str:
-        canvas_height = self.height if notebook else "100vh"
+        # Kanvas selalu setinggi jendela (atau bingkai iframe di notebook). Tinggi
+        # piksel tetap di sini justru membuat graf kecil bila bingkai lebih tinggi.
+        canvas_height = "100vh"
         net = Network(
             height=canvas_height,
             width=self.width,
@@ -153,7 +152,14 @@ class MindMapVisualizer:
             net.add_node(
                 n_id=str(node_id),
                 label=display_label,
-                title=self._build_tooltip(label, desc, subthemes, resp_count, total_responses),
+                title=self._build_tooltip(
+                    label,
+                    desc,
+                    subthemes,
+                    resp_count,
+                    total_responses,
+                    node_id=None if node_type == "root" else str(node_id),
+                ),
                 size=size,
                 color={
                     "background": color_scheme["background"],
@@ -535,17 +541,31 @@ class MindMapVisualizer:
         <style>
             @import url('https://fonts.googleapis.com/css2?family=Segoe+UI:wght@400;500;600;700&display=swap');
 
-            body, html {{
-                margin: 0; padding: 0; width: 100%; height: 100%;
+            html, body {{
+                margin: 0 !important; padding: 0 !important;
+                width: 100%; height: 100%;
                 background-color: #f8fafc;
                 font-family: 'Segoe UI', Calibri, -apple-system, sans-serif;
                 color: #0f172a;
                 overflow: hidden;
             }}
 
+            /* Pyvis membungkus kanvas dalam <div class="card"> (Bootstrap) yang
+               tingginya "auto"; akibatnya tinggi persen pada #mynetwork runtuh
+               menjadi sangat kecil. Paksa pembungkus dan kanvas mengisi jendela. */
+            body > center, body > h1 {{ display: none !important; }}
+            .card {{
+                position: fixed !important; top: 0; left: 0; right: 0; bottom: 0;
+                width: 100vw !important; height: 100vh !important;
+                margin: 0 !important; padding: 0 !important;
+                border: none !important; border-radius: 0 !important;
+                background: transparent !important;
+            }}
             #mynetwork {{
-                width: 100% !important;
-                height: 100% !important;
+                position: absolute !important; top: 0; left: 0;
+                width: 100% !important; height: 100% !important;
+                min-height: 0 !important; padding: 0 !important; margin: 0 !important;
+                border: none !important;
                 background-color: #f8fafc;
                 background-image: radial-gradient(circle, #e2e8f0 1.2px, transparent 1.2px);
                 background-size: 24px 24px;
@@ -956,6 +976,7 @@ class MindMapVisualizer:
 
             if (btnFit && typeof network !== 'undefined') {{
                 btnFit.addEventListener("click", function() {{
+                    network.setSize("100%", "100%");
                     network.fit({{ animation: {{ duration: 500, easingFunction: "easeInOutQuad" }} }});
                 }});
             }}
@@ -994,14 +1015,18 @@ class MindMapVisualizer:
                     document.getElementById("modalDesc").innerText =
                         data.description || "Porsi praktikum, studi kasus, dan proyek berbasis masalah nyata.";
 
-                    // Sub-tema
+                    // Sub-tema (penomoran T1a, T1b, T1c, ...)
                     var subDiv = document.getElementById("modalSubthemes");
                     subDiv.innerHTML = "";
                     if (data.subthemes && data.subthemes.length > 0) {{
-                        data.subthemes.forEach(function(st) {{
+                        var letters = "abcdefghijklmnopqrstuvwxyz";
+                        data.subthemes.forEach(function(st, idx) {{
                             var span = document.createElement("span");
                             span.className = "tm-pill-badge";
-                            span.innerText = st;
+                            var suffix = idx < letters.length ? letters[idx] : ("_" + (idx + 1));
+                            var code = (data.id || "") + suffix;
+                            var alreadyCoded = /^T\\d+[a-z]+\\b/i.test(String(st));
+                            span.innerText = alreadyCoded ? st : (code + " " + st);
                             subDiv.appendChild(span);
                         }});
                     }} else {{
@@ -1079,6 +1104,21 @@ class MindMapVisualizer:
                 if (e.target === modal) modal.style.display = "none";
             }});
 
+            // 4. Ukuran kanvas: sesuaikan dengan jendela lalu pas-kan graf ke layar
+            function fitCanvas() {{
+                if (typeof network === 'undefined') return;
+                network.setSize("100%", "100%");
+                network.redraw();
+                network.fit({{ animation: false }});
+            }}
+            if (typeof network !== 'undefined') {{
+                network.once("stabilized", fitCanvas);
+                network.once("stabilizationIterationsDone", fitCanvas);
+                window.addEventListener("resize", fitCanvas);
+                setTimeout(fitCanvas, 300);
+                setTimeout(fitCanvas, 1200);
+            }}
+
             // Jalankan inisialisasi awal
             setTimeout(updateEdgesVisibility, 200);
         }});
@@ -1134,12 +1174,29 @@ class MindMapVisualizer:
         return conns
 
     def _build_tooltip(
-        self, label: str, description: str, subthemes: List[str], count: int, total: int
+        self,
+        label: str,
+        description: str,
+        subthemes: List[str],
+        count: int,
+        total: int,
+        node_id: Optional[str] = None,
     ) -> str:
         safe_lbl = html_lib.escape(str(label))
         safe_desc = html_lib.escape(str(description))
         pct = round((count / max(1, total)) * 100, 1)
-        sub_str = html_lib.escape(", ".join(subthemes)) if subthemes else "-"
+        if subthemes:
+            formatted_subs = []
+            for idx, st in enumerate(subthemes):
+                st_str = str(st)
+                if node_id and not re.match(r"^T\d+[a-z]+\b", st_str, flags=re.IGNORECASE):
+                    suffix = chr(97 + idx) if idx < 26 else f"_{idx + 1}"
+                    formatted_subs.append(f"{node_id}{suffix} {st_str}")
+                else:
+                    formatted_subs.append(st_str)
+            sub_str = html_lib.escape(", ".join(formatted_subs))
+        else:
+            sub_str = "-"
         return (
             f"<div style='font-family:Segoe UI,sans-serif; padding:5px; max-width:260px;'>"
             f"<b style='color:#1e3a8a; font-size:13px;'>{safe_lbl}</b><br/>"

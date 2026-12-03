@@ -29,7 +29,7 @@ class SurveyTopicMindMap:
     Atribut Utama:
         1) api_key (str): kunci otentikasi API.
         2) model_name (str): nama model LLM yang digunakan.
-        3) co_threshold (float): ambang batas kemiripan Jaccard (tau).
+        3) co_threshold (float): ambang batas kemiripan Jaccard.
         4) responses (list): daftar respons yang sudah dibersihkan beserta indeks
            baris aslinya; menjadi sumber kutipan pada jendela modal.
         5) themes (dict): hasil ekstraksi tema.
@@ -48,6 +48,8 @@ class SurveyTopicMindMap:
         max_retries: int = 3,
         merge_threshold: float = 0.80,
         embedding_model: str = "gemini-embedding-001",
+        max_themes: Optional[int] = 9,
+        min_support: Optional[int] = 2,
     ):
         """
         Menginisialisasi objek pustaka, konfigurasi API key, versi model LLM,
@@ -65,11 +67,17 @@ class SurveyTopicMindMap:
             max_retries: Batas percobaan ulang pada galat jaringan atau HTTP 429.
             merge_threshold: Ambang kemiripan kosinus theta untuk penggabungan tema.
             embedding_model: Nama model embedding untuk penggabungan tema.
+            max_themes: Batas atas jumlah tema akhir M (default: 9, termasuk
+                "Lainnya"). Bila None, pembatasan tidak dijalankan.
+            min_support: Jumlah respons minimum s_min agar tema berdiri sendiri
+                (default: 2). Tema di bawah nilai ini dipindahkan ke "Lainnya".
         """
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
         self.model_name = model_name
         self.co_threshold = float(co_threshold)
         self.survey_title = survey_title
+        self.max_themes = max_themes
+        self.min_support = min_support
 
         self.llm_engine = LLMExtractionEngine(
             api_key=self.api_key,
@@ -79,6 +87,8 @@ class SurveyTopicMindMap:
             batch_size=batch_size,
             max_retries=max_retries,
             merge_threshold=merge_threshold,
+            max_themes=max_themes,
+            min_support=min_support,
         )
         self.graph_builder = GraphBuilder(co_threshold=self.co_threshold)
         self.visualizer = MindMapVisualizer()
@@ -175,25 +185,25 @@ class SurveyTopicMindMap:
             )
         return self.graph
 
-    def get_insights(self) -> Dict[str, Any]:
+    def get_adjacency(self, include_root: bool = False) -> Dict[str, Any]:
         """
-        Menghasilkan wawasan analitis otomatis (AI-Generated Insights) berdasarkan
-        analisis metrik graf, konektivitas tema, dan distribusi respons.
+        Mengembalikan matriks keterkaitan (adjacency matrix) A antar-tema,
+        matriks biner B, derajat node, serta daftar tema terisolasi.
+
+        Args:
+            include_root: Jika True, menambahkan simpul akar (ROOT) sebagai
+                baris dan kolom ke-(m + 1) bernilai 1 pada seluruh sisi
+                hierarkis.
 
         Returns:
-            Dictionary berisi ringkasan eksekutif, pola relasi kunci, rekomendasi tindakan,
-            serta metrik graf.
+            Dictionary berisi 'node_ids', 'matrix', 'binary_matrix',
+            'degrees', 'isolated_themes', dan 'tau'.
         """
         if self.graph is None:
             raise ValueError(
                 "Graf belum dibangun. Panggil '.fit_transform()' atau '.build_graph()' terlebih dahulu!"
             )
-        return self.visualizer.generate_ai_insights(
-            graph=self.graph,
-            themes=self.themes,
-            responses=self.responses,
-            tau=self.co_threshold,
-        )
+        return self.graph_builder.get_adjacency(include_root=include_root)
 
     def generate_insights(self) -> Optional[Dict[str, Any]]:
         """
@@ -267,6 +277,7 @@ class SurveyTopicMindMap:
         payload = {
             "themes": themes.get("themes", []),
             "edges": edges,
+            "adjacency_matrix": self.get_adjacency(),
             "insights": self.insights,
             "metadata": {
                 "library": "TopicMind",
@@ -275,6 +286,8 @@ class SurveyTopicMindMap:
                 "embedding_model": self.llm_engine.embedding_model,
                 "co_threshold": self.co_threshold,
                 "merge_threshold": self.llm_engine.merge_threshold,
+                "max_themes": self.llm_engine.max_themes,
+                "min_support": self.llm_engine.min_support,
                 "temperature": self.llm_engine.temperature,
                 "batch_size": self.llm_engine.batch_size,
                 "max_retries": self.llm_engine.max_retries,

@@ -38,6 +38,12 @@ class GraphBuilder:
         self.threshold = float(co_threshold)
         self.n_responses = 0
         self.graph: Optional[nx.Graph] = None
+        self.node_ids: List[str] = []
+        self.jaccard_matrix: Optional[np.ndarray] = None
+        self.adjacency_matrix: Optional[np.ndarray] = None
+        self.binary_matrix: Optional[np.ndarray] = None
+        self.degrees: Optional[np.ndarray] = None
+        self.isolated_themes: List[str] = []
 
     # ------------------------------------------------------------------ #
     # Metode Utama                                                       #
@@ -62,12 +68,26 @@ class GraphBuilder:
 
         matrix = self.build_occurrence_matrix(themes)
         weights = self.compute_jaccard(matrix)
+        adjacency = self.compute_adjacency(weights)
+        binary = (adjacency > 0).astype(int)
+        degrees = binary.sum(axis=1) if binary.size else np.zeros(0, dtype=int)
+        isolated_idx = np.where(degrees == 0)[0] if degrees.size else np.zeros(0, dtype=int)
+        isolated_themes = [node_ids[int(i)] for i in isolated_idx]
+
+        self.node_ids = list(node_ids)
+        self.jaccard_matrix = weights
+        self.adjacency_matrix = adjacency
+        self.binary_matrix = binary
+        self.degrees = degrees
+        self.isolated_themes = isolated_themes
+
         edges = self.prune_edges(weights)
 
         G = nx.Graph()
         G.graph["tau"] = self.threshold
         G.graph["n_responses"] = self.n_responses
         G.graph["n_themes"] = len(themes)
+        G.graph["isolated_themes"] = isolated_themes
 
         # 1. Simpul Tema (himpunan T)
         for idx, t in enumerate(themes):
@@ -134,6 +154,48 @@ class GraphBuilder:
 
         self.graph = G
         return G
+
+    def get_adjacency(self, include_root: bool = False) -> Dict[str, Any]:
+        """
+        Mengembalikan matriks keterkaitan (adjacency matrix) A, matriks biner B,
+        derajat setiap simpul tema, serta daftar tema terisolasi (subbab 3.4.4).
+
+        Args:
+            include_root: Jika True, menambahkan simpul akar (ROOT) sebagai
+                baris dan kolom ke-(m + 1) bernilai 1 pada seluruh sisi
+                hierarkis (diagonal tetap 0).
+
+        Returns:
+            Dictionary berisi 'node_ids', 'matrix', 'binary_matrix',
+            'degrees', 'isolated_themes', dan 'tau'.
+        """
+        if self.adjacency_matrix is None:
+            raise ValueError(
+                "Matriks keterkaitan belum dibangun. Panggil '.build()' terlebih dahulu!"
+            )
+
+        node_ids = list(self.node_ids)
+        A = self.adjacency_matrix.copy()
+
+        if include_root:
+            m = len(node_ids)
+            expanded = np.ones((m + 1, m + 1), dtype=float)
+            expanded[:m, :m] = A
+            expanded[m, m] = 0.0
+            A = expanded
+            node_ids.append("ROOT")
+
+        B = (A > 0).astype(int)
+        degrees = B.sum(axis=1) if B.size else np.zeros(0, dtype=int)
+
+        return {
+            "node_ids": node_ids,
+            "matrix": np.round(A, 4).tolist(),
+            "binary_matrix": B.tolist(),
+            "degrees": {nid: int(deg) for nid, deg in zip(node_ids, degrees)},
+            "isolated_themes": list(self.isolated_themes),
+            "tau": self.threshold,
+        }
 
     # ------------------------------------------------------------------ #
     # Metode Private                                                     #
@@ -208,6 +270,33 @@ class GraphBuilder:
         )
         np.fill_diagonal(J, 0.0)
         return J
+
+    def compute_adjacency(
+        self,
+        weights: np.ndarray,
+        threshold: Optional[float] = None,
+    ) -> np.ndarray:
+        """
+        Membentuk matriks keterkaitan (adjacency matrix) A berukuran m x m
+        dari matriks Jaccard J setelah penyaringan sisi pada ambang tau.
+
+        A(a, b) = J(a, b) jika a != b dan J(a, b) >= tau; 0 selainnya.
+
+        Args:
+            weights: Matriks Jaccard J berukuran m x m.
+            threshold: Ambang batas tau (default: self.threshold).
+
+        Returns:
+            numpy.ndarray berukuran m x m berisi bobot sisi co-occurrence.
+        """
+        weights = np.asarray(weights, dtype=float)
+        if weights.ndim != 2 or weights.size == 0:
+            return np.zeros((0, 0), dtype=float)
+
+        tau = self.threshold if threshold is None else float(threshold)
+        A = np.where(weights >= tau, weights, 0.0)
+        np.fill_diagonal(A, 0.0)
+        return A
 
     def prune_edges(self, weights: np.ndarray) -> List[Tuple[int, int, float]]:
         """
