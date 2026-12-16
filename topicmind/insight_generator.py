@@ -92,11 +92,14 @@ class InsightGenerator:
         model_name: str = "gemini-3.8-flash",
         temperature: float = 0.2,
         max_retries: int = 3,
+        seed: Optional[int] = 42,
     ):
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
         self.model_name = model_name
         self.temperature = float(temperature)
         self.max_retries = int(max_retries)
+        self.seed = int(seed) if seed is not None else None
+        self.last_used_model: Optional[str] = None
 
         self.client = None
         if self.api_key and HAS_GENAI:
@@ -132,6 +135,7 @@ class InsightGenerator:
             Tahap 5 tetap dapat dijalankan tanpa panel wawasan.
         """
         self.insights = None
+        self.last_used_model = None
         if not self.client:
             # Tidak ada klien API -> tidak dapat menghasilkan wawasan berbasis LLM.
             return None
@@ -346,17 +350,26 @@ SKEMA KELUARAN
             backoff_sec = 2
             for attempt in range(self.max_retries):
                 try:
+                    config_kwargs: Dict[str, Any] = {
+                        "response_mime_type": "application/json",
+                        "temperature": self.temperature,
+                    }
+                    if self.seed is not None:
+                        config_kwargs["seed"] = self.seed
                     response = self.client.models.generate_content(
                         model=model_target,
                         contents=prompt,
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            temperature=self.temperature,
-                        ),
+                        config=types.GenerateContentConfig(**config_kwargs),
                     )
                     raw_text = (response.text or "").strip()
                     if not raw_text:
                         raise ValueError("Gemini API mengembalikan respons kosong.")
+                    self.last_used_model = model_target
+                    if model_target != self.model_name:
+                        print(
+                            f"[i] Model insight '{self.model_name}' tidak tersedia/sibuk; "
+                            f"beralih ke model cadangan '{model_target}'."
+                        )
                     return raw_text
                 except Exception as exc:  # noqa: BLE001
                     last_exception = exc

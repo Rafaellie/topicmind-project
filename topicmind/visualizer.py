@@ -303,7 +303,7 @@ class MindMapVisualizer:
 
         # Generate AI Insight Data
         if insights is not None:
-            ai_insights = insights
+            ai_insights = self._normalize_insights(insights, G, themes, responses, tau_value)
         else:
             ai_insights = self.generate_ai_insights(G, themes, responses, tau=tau_value)
 
@@ -346,6 +346,7 @@ class MindMapVisualizer:
         title: Optional[str] = None,
         tau: Optional[float] = None,
         meta: Optional[Dict[str, Any]] = None,
+        insights: Optional[Dict[str, Any]] = None,
     ):
         path = self.render(
             graph=graph,
@@ -356,6 +357,7 @@ class MindMapVisualizer:
             title=title,
             tau=tau,
             meta=meta,
+            insights=insights,
         )
         if not HAS_IPYTHON or HTML is None:
             return path
@@ -428,6 +430,31 @@ class MindMapVisualizer:
                 graph.nodes[node]["cluster"] = cluster
 
         return clusters
+
+    def _normalize_insights(
+        self,
+        insights: Dict[str, Any],
+        graph: nx.Graph,
+        themes_data: Optional[Dict[str, Any]],
+        responses: Optional[Sequence[Any]],
+        tau: float,
+    ) -> Dict[str, Any]:
+        """Menyamakan skema kamus dari InsightGenerator maupun fallback rule-based."""
+        if "executive_summary" in insights:
+            return insights
+        fakta = insights.get("fakta") or {}
+        all_co = graph.graph.get("all_cooccurrence_edges", [])
+        active_co = sum(1 for e in all_co if len(e) > 2 and e[2] >= tau)
+        theme_nodes = [n for n, d in graph.nodes(data=True) if d.get("node_type") != "root"]
+        return {
+            "executive_summary": str(insights.get("ringkasan_eksekutif") or ""),
+            "relational_patterns": str(insights.get("pola_relasional") or ""),
+            "recommendations": list(insights.get("rekomendasi") or []),
+            "total_responses": int(fakta.get("total_tanggapan") or graph.graph.get("n_responses", len(responses or [])) or 0),
+            "total_themes": int(fakta.get("total_tema") or len(theme_nodes)),
+            "active_edges": active_co,
+            "tau": float(fakta.get("tau") if fakta.get("tau") is not None else tau),
+        }
 
     def generate_ai_insights(
         self,
