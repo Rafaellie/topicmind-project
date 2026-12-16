@@ -9,6 +9,7 @@ kemiripan kosinus embedding (Algoritma 3.1).
 Pustaka eksternal: Gemini API (google-genai).
 """
 
+import hashlib
 import json
 import math
 import os
@@ -76,12 +77,13 @@ class LLMExtractionEngine:
         api_key: Optional[str] = None,
         model_name: str = "gemini-3.8-flash",
         embedding_model: str = "gemini-embedding-001",
-        temperature: float = 0.2,
+        temperature: float = 0.0,
         batch_size: int = 50,
         max_retries: int = 3,
         merge_threshold: float = 0.80,
         max_themes: Optional[int] = MAX_THEMES,
         min_support: Optional[int] = 2,
+        seed: Optional[int] = 42,
     ):
         """
         Args:
@@ -100,6 +102,8 @@ class LLMExtractionEngine:
             min_support: Jumlah respons minimum s_min agar tema berdiri sendiri;
                 tema di bawah nilai ini dipindahkan ke "Lainnya". Bila None,
                 penyaringan dukungan minimum tidak dijalankan.
+            seed: Seed pembangkitan opsional untuk menekan variasi keluaran LLM
+                antar-eksekusi (default: 42; set None untuk menonaktifkan).
         """
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
         self.model_name = model_name
@@ -110,6 +114,9 @@ class LLMExtractionEngine:
         self.merge_threshold = float(merge_threshold)
         self.max_themes = int(max_themes) if max_themes is not None else None
         self.min_support = int(min_support) if min_support is not None else None
+        self.seed = int(seed) if seed is not None else None
+        self.used_models: List[str] = []
+        self.used_embedding_model: Optional[str] = None
 
         if self.max_themes is not None and self.max_themes < 1:
             raise ValueError("Parameter 'max_themes' (M) harus bernilai >= 1 atau None.")
@@ -137,6 +144,8 @@ class LLMExtractionEngine:
         if not responses:
             return {"themes": []}
 
+        self.used_models = []
+        self.used_embedding_model = None
         batch_results: List[List[Dict[str, Any]]] = []
         for start in range(0, len(responses), self.batch_size):
             batch = responses[start : start + self.batch_size]
@@ -266,17 +275,27 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
             backoff_sec = 2
             for attempt in range(self.max_retries):
                 try:
+                    config_kwargs: Dict[str, Any] = {
+                        "response_mime_type": "application/json",
+                        "temperature": self.temperature,
+                    }
+                    if self.seed is not None:
+                        config_kwargs["seed"] = self.seed
                     response = self.client.models.generate_content(
                         model=model_target,
                         contents=prompt,
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            temperature=self.temperature,
-                        ),
+                        config=types.GenerateContentConfig(**config_kwargs),
                     )
                     raw_text = (response.text or "").strip()
                     if not raw_text:
                         raise ValueError("Gemini API mengembalikan respons kosong.")
+                    if model_target not in self.used_models:
+                        self.used_models.append(model_target)
+                        if model_target != self.model_name:
+                            print(
+                                f"[i] Model '{self.model_name}' tidak tersedia/sibuk; "
+                                f"beralih ke model cadangan '{model_target}'."
+                            )
                     return raw_text
                 except Exception as exc:  # noqa: BLE001
                     last_exception = exc
@@ -602,10 +621,12 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
                         for emb in result.embeddings
                     ]
                     if len(vectors) == len(texts):
+                        self.used_embedding_model = model_target
                         return [self._normalize(v) for v in vectors]
                 except Exception:  # noqa: BLE001
                     continue
 
+        self.used_embedding_model = "local_bow_fallback"
         return [self._normalize(self._local_vector(t)) for t in texts]
 
     # ------------------------------------------------------------------ #
@@ -672,11 +693,12 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
 
     @staticmethod
     def _local_vector(text: str, dim: int = 256) -> List[float]:
-        """Cadangan embedding lokal (hashing trick) bila API embed tidak tersedia."""
+        """Cadangan embedding lokal deterministik (hashing trick) bila API embed tidak tersedia."""
         vec = [0.0] * dim
         tokens = re.findall(r"[a-z0-9]+", str(text).lower())
         for tok in tokens:
-            h = hash(tok) % dim
+            digest = hashlib.blake2b(tok.encode("utf-8"), digest_size=8).digest()
+            h = int.from_bytes(digest, "little") % dim
             vec[h] += 1.0
         return vec
 

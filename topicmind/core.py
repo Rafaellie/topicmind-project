@@ -43,13 +43,14 @@ class SurveyTopicMindMap:
         model_name: str = "gemini-3.8-flash",
         co_threshold: float = 0.15,
         survey_title: str = "Hasil Analisis Survei",
-        temperature: float = 0.2,
+        temperature: float = 0.0,
         batch_size: int = 50,
         max_retries: int = 3,
         merge_threshold: float = 0.80,
         embedding_model: str = "gemini-embedding-001",
         max_themes: Optional[int] = 9,
         min_support: Optional[int] = 2,
+        seed: Optional[int] = 42,
     ):
         """
         Menginisialisasi objek pustaka, konfigurasi API key, versi model LLM,
@@ -71,6 +72,8 @@ class SurveyTopicMindMap:
                 "Lainnya"). Bila None, pembatasan tidak dijalankan.
             min_support: Jumlah respons minimum s_min agar tema berdiri sendiri
                 (default: 2). Tema di bawah nilai ini dipindahkan ke "Lainnya".
+            seed: Seed pembangkitan opsional untuk menekan variasi antar-eksekusi
+                (default: 42; set None untuk menonaktifkan).
         """
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
         self.model_name = model_name
@@ -78,6 +81,7 @@ class SurveyTopicMindMap:
         self.survey_title = survey_title
         self.max_themes = max_themes
         self.min_support = min_support
+        self.seed = int(seed) if seed is not None else None
 
         self.llm_engine = LLMExtractionEngine(
             api_key=self.api_key,
@@ -89,6 +93,7 @@ class SurveyTopicMindMap:
             merge_threshold=merge_threshold,
             max_themes=max_themes,
             min_support=min_support,
+            seed=self.seed,
         )
         self.graph_builder = GraphBuilder(co_threshold=self.co_threshold)
         self.visualizer = MindMapVisualizer()
@@ -97,6 +102,7 @@ class SurveyTopicMindMap:
             model_name=model_name,
             temperature=temperature,
             max_retries=max_retries,
+            seed=self.seed,
         )
 
         self.responses: List[Dict[str, Any]] = []
@@ -141,16 +147,24 @@ class SurveyTopicMindMap:
         print("[3/3] Selesai!")
         return self.themes
 
-    def build_graph(self) -> nx.Graph:
+    def build_graph(self, co_threshold: Optional[float] = None) -> nx.Graph:
         """
         Membangun matriks kemunculan bersama (co-occurrence), menghitung Jaccard
         Index, menyaring sisi (pruning), dan mengembalikan objek graf NetworkX.
+
+        Args:
+            co_threshold: Opsional, nilai ambang batas Jaccard (tau) baru
+                untuk membangun ulang graf tanpa memanggil ulang LLM.
 
         Returns:
             Objek nx.Graph (graf tema, tanpa simpul akar).
         """
         if not self.themes:
             raise ValueError("Data tematik belum diekstrak. Panggil '.fit_transform()' terlebih dahulu!")
+
+        if co_threshold is not None:
+            self.co_threshold = float(co_threshold)
+            self.graph_builder.threshold = self.co_threshold
 
         self.graph = self.graph_builder.build(
             themes=self.themes.get("themes", []),
@@ -283,12 +297,16 @@ class SurveyTopicMindMap:
                 "library": "TopicMind",
                 "version": _package_version(),
                 "model_name": self.model_name,
+                "actual_models_used": list(self.llm_engine.used_models),
                 "embedding_model": self.llm_engine.embedding_model,
+                "actual_embedding_model_used": self.llm_engine.used_embedding_model,
+                "insight_model_used": self.insight_generator.last_used_model,
                 "co_threshold": self.co_threshold,
                 "merge_threshold": self.llm_engine.merge_threshold,
                 "max_themes": self.llm_engine.max_themes,
                 "min_support": self.llm_engine.min_support,
                 "temperature": self.llm_engine.temperature,
+                "seed": self.seed,
                 "batch_size": self.llm_engine.batch_size,
                 "max_retries": self.llm_engine.max_retries,
                 "n_responses": len(self.responses),

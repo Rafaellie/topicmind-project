@@ -4,7 +4,7 @@ from .llm_engine import LLMEngine, LLMExtractionEngine
 from .graph_builder import GraphBuilder
 from .visualizer import MindMapVisualizer
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 __all__ = [
     "SurveyTopicMindMap",
