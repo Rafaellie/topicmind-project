@@ -51,6 +51,9 @@ class SurveyTopicMindMap:
         max_themes: Optional[int] = 9,
         min_support: Optional[int] = 2,
         seed: Optional[int] = 42,
+        min_themes: int = 3,
+        target_themes: Optional[int] = None,
+        merge_floor: Optional[float] = 0.70,
     ):
         """
         Menginisialisasi objek pustaka, konfigurasi API key, versi model LLM,
@@ -74,6 +77,11 @@ class SurveyTopicMindMap:
                 (default: 2). Tema di bawah nilai ini dipindahkan ke "Lainnya".
             seed: Seed pembangkitan opsional untuk menekan variasi antar-eksekusi
                 (default: 42; set None untuk menonaktifkan).
+            min_themes: Batas bawah jumlah node akhir (3..20, default 3).
+            target_themes: Bila diisi (3..20), pengguna memilih jumlah node
+                akhir termasuk "Lainnya"; None = mode otomatis menurut data.
+            merge_floor: Mode otomatis: pasangan tema dengan kemiripan kosinus
+                >= nilai ini digabung (default 0,70; None menonaktifkan).
         """
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
         self.model_name = model_name
@@ -94,6 +102,9 @@ class SurveyTopicMindMap:
             max_themes=max_themes,
             min_support=min_support,
             seed=self.seed,
+            min_themes=min_themes,
+            target_themes=target_themes,
+            merge_floor=merge_floor,
         )
         self.graph_builder = GraphBuilder(co_threshold=self.co_threshold)
         self.visualizer = MindMapVisualizer()
@@ -172,6 +183,14 @@ class SurveyTopicMindMap:
         )
         self.graph.graph["title"] = self.survey_title
         return self.graph
+
+    def get_extraction_report(self) -> Dict[str, Any]:
+        """
+        Ringkasan ekstraksi terakhir: mode, cakupan oleh LLM (coverage_llm_pct),
+        jumlah respons di "Lainnya", jumlah penggabungan, kemiripan tertinggi
+        antar-tema akhir, dan peringatan.
+        """
+        return dict(self.llm_engine.report)
 
     def get_themes(self) -> Dict[str, Any]:
         """
@@ -305,6 +324,10 @@ class SurveyTopicMindMap:
                 "merge_threshold": self.llm_engine.merge_threshold,
                 "max_themes": self.llm_engine.max_themes,
                 "min_support": self.llm_engine.min_support,
+                "min_themes": self.llm_engine.min_themes,
+                "target_themes": self.llm_engine.target_themes,
+                "merge_floor": self.llm_engine.merge_floor,
+                "extraction_report": self.get_extraction_report(),
                 "temperature": self.llm_engine.temperature,
                 "seed": self.seed,
                 "batch_size": self.llm_engine.batch_size,

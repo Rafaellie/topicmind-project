@@ -15,6 +15,7 @@ import math
 import os
 import re
 import time
+import warnings
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 try:
@@ -42,6 +43,20 @@ REQUIRED_KEYS = (
 MIN_THEMES = 5
 MAX_THEMES = 9
 
+# Batas keras mode hibrid: jumlah node (tema akhir, termasuk "Lainnya") yang
+# dapat diminta pengguna berada pada rentang 3-20.
+HARD_MIN_THEMES = 3
+HARD_MAX_THEMES = 20
+
+# Batas atas jumlah tema yang diminta ke LLM pada satu batch (mode otomatis).
+# Satu batch hanya berisi puluhan respons sehingga meminta >12 tema membuat
+# LLM memecah topik terlalu halus; kelebihan tema ditangani oleh Tahap B.
+BATCH_THEME_CAP = 12
+
+# Nama tema penampung untuk respons yang tidak cocok dengan tema mana pun.
+OTHERS_NAME = "Lainnya"
+_OTHERS_ALIASES = {"lainnya", "lain-lain", "lain lain", "others", "other"}
+
 
 class LLMExtractionEngine:
     """
@@ -52,7 +67,7 @@ class LLMExtractionEngine:
            pembangkitan tema.
         2) embedding_model (str): nama model embedding untuk penggabungan tema
            lintas batch.
-        3) temperature (float): parameter pembangkitan, bernilai 0,2.
+        3) temperature (float): parameter pembangkitan, bernilai 0,0.
         4) batch_size (int): jumlah respons per batch.
         5) max_retries (int): batas percobaan ulang pada galat jaringan atau HTTP 429.
         6) merge_threshold (float): ambang kemiripan kosinus theta untuk
@@ -84,6 +99,9 @@ class LLMExtractionEngine:
         max_themes: Optional[int] = MAX_THEMES,
         min_support: Optional[int] = 2,
         seed: Optional[int] = 42,
+        min_themes: int = HARD_MIN_THEMES,
+        target_themes: Optional[int] = None,
+        merge_floor: Optional[float] = 0.70,
     ):
         """
         Args:
@@ -104,6 +122,20 @@ class LLMExtractionEngine:
                 penyaringan dukungan minimum tidak dijalankan.
             seed: Seed pembangkitan opsional untuk menekan variasi keluaran LLM
                 antar-eksekusi (default: 42; set None untuk menonaktifkan).
+            min_themes: Batas bawah jumlah node akhir (3..20, default 3). Tema
+                tidak digabung lebih lanjut oleh aturan kemiripan bila jumlahnya
+                sudah mencapai batas ini. Tema tidak dapat dipecah paksa; bila
+                data hanya mendukung lebih sedikit tema, peringatan dicatat.
+            target_themes: Bila diisi (3..20), pengguna memilih jumlah node akhir
+                (termasuk "Lainnya"). Tema digabung hingga jumlahnya sama dengan
+                target; max_themes otomatis disamakan dengan target dan
+                merge_floor diabaikan.
+            merge_floor: Mode otomatis. Pasangan tema dengan kemiripan kosinus
+                >= merge_floor digabung (selama jumlah tema > min_themes), dan
+                penggabungan berhenti bila tidak ada pasangan yang cukup mirip
+                sehingga jumlah node mengikuti keragaman data. None menonaktifkan
+                aturan ini (hanya batas max_themes yang berlaku). Nilai bawaan
+                0,70 adalah heuristik yang perlu dikalibrasi pada data uji.
         """
         self.api_key = api_key or os.environ.get("GEMINI_API_KEY")
         self.model_name = model_name
@@ -117,11 +149,40 @@ class LLMExtractionEngine:
         self.seed = int(seed) if seed is not None else None
         self.used_models: List[str] = []
         self.used_embedding_model: Optional[str] = None
+        self.min_themes = int(min_themes)
+        self.target_themes = int(target_themes) if target_themes is not None else None
+        self.merge_floor = float(merge_floor) if merge_floor is not None else None
 
-        if self.max_themes is not None and self.max_themes < 1:
-            raise ValueError("Parameter 'max_themes' (M) harus bernilai >= 1 atau None.")
         if self.min_support is not None and self.min_support < 1:
             raise ValueError("Parameter 'min_support' (s_min) harus bernilai >= 1 atau None.")
+        if not (HARD_MIN_THEMES <= self.min_themes <= HARD_MAX_THEMES):
+            raise ValueError(
+                f"Parameter 'min_themes' harus berada pada rentang "
+                f"{HARD_MIN_THEMES}-{HARD_MAX_THEMES}."
+            )
+        if self.target_themes is not None:
+            if not (HARD_MIN_THEMES <= self.target_themes <= HARD_MAX_THEMES):
+                raise ValueError(
+                    f"Parameter 'target_themes' harus berada pada rentang "
+                    f"{HARD_MIN_THEMES}-{HARD_MAX_THEMES}."
+                )
+            # Mode pilihan pengguna: jumlah node akhir = target.
+            self.max_themes = self.target_themes
+        if self.max_themes is not None:
+            if not (HARD_MIN_THEMES <= self.max_themes <= HARD_MAX_THEMES):
+                raise ValueError(
+                    f"Parameter 'max_themes' (M) harus berada pada rentang "
+                    f"{HARD_MIN_THEMES}-{HARD_MAX_THEMES} atau None."
+                )
+            if self.max_themes < self.min_themes:
+                raise ValueError("Parameter 'max_themes' tidak boleh lebih kecil dari 'min_themes'.")
+        if self.merge_floor is not None and not (0.0 <= self.merge_floor <= 1.0):
+            raise ValueError("Parameter 'merge_floor' harus berada pada rentang 0..1 atau None.")
+
+        #: Ringkasan proses ekstraksi terakhir (cakupan, penggabungan, dsb.).
+        self.report: Dict[str, Any] = {}
+        #: Peringatan dari proses ekstraksi terakhir.
+        self.warnings: List[str] = []
 
         self.client = None
         if self.api_key and HAS_GENAI:
@@ -130,6 +191,29 @@ class LLMExtractionEngine:
     # ------------------------------------------------------------------ #
     # Metode Utama                                                       #
     # ------------------------------------------------------------------ #
+    @property
+    def mode(self) -> str:
+        """'target' bila pengguna memilih jumlah node, selain itu 'auto'."""
+        return "target" if self.target_themes is not None else "auto"
+
+    def batch_theme_range(self) -> Tuple[int, int]:
+        """
+        Rentang jumlah tema yang diminta ke LLM pada satu batch.
+
+        Mode target: meminta sedikit lebih banyak dari target (target + 3) lalu
+        menggabungkannya turun ke target pada Tahap B (lebih andal daripada
+        meminta LLM menghasilkan tepat k tema). Mode otomatis: dari min_themes
+        hingga min(max_themes, BATCH_THEME_CAP).
+        """
+        upper_limit = self.max_themes if self.max_themes is not None else HARD_MAX_THEMES
+        if self.target_themes is not None:
+            hi = min(HARD_MAX_THEMES, self.target_themes + 3)
+            lo = min(self.target_themes, hi)
+        else:
+            hi = min(upper_limit, BATCH_THEME_CAP)
+            lo = min(self.min_themes, hi)
+        return lo, hi
+
     def extract_themes(self, responses: Sequence[str]) -> Dict[str, Any]:
         """
         Memproses sekumpulan respons survei menjadi himpunan tema global.
@@ -142,6 +226,7 @@ class LLMExtractionEngine:
         """
         responses = [str(r) for r in (responses or [])]
         if not responses:
+            self.report, self.warnings = {}, []
             return {"themes": []}
 
         self.used_models = []
@@ -154,7 +239,10 @@ class LLMExtractionEngine:
             validated = self.validate_schema(raw, valid_ids=set(global_ids))
             batch_results.append(validated.get("themes", []))
 
-        merged = self.merge_themes(batch_results)
+        merged = self.merge_themes(
+            batch_results,
+            expected_ids=range(len(responses)),
+        )
         return {"themes": merged}
 
     def build_prompt(
@@ -177,6 +265,7 @@ class LLMExtractionEngine:
             String prompt siap kirim ke Gemini API.
         """
         batch = list(batch or [])
+        lo, hi = self.batch_theme_range()
         if global_ids is None:
             global_ids = list(range(len(batch)))
 
@@ -190,7 +279,7 @@ class LLMExtractionEngine:
 Anda adalah analis data kualitatif profesional yang bertugas melakukan analisis tematik induktif pada respons survei pertanyaan terbuka.
 
 TUGAS:
-Analisis daftar respons survei berikut dan ekstraksi antara {MIN_THEMES} hingga {MAX_THEMES} tema utama yang paling representatif. Untuk setiap tema, berikan nama tema yang padat (maksimal 5 kata), deskripsi konteks 1-2 kalimat, daftar sub-tema spesifik, serta daftar ID respons yang mendukung tema tersebut.
+Analisis daftar respons survei berikut dan ekstraksi antara {lo} hingga {hi} tema utama yang paling representatif (jangan membuat tema yang tidak didukung data; bila data hanya mendukung {lo} tema, cukup {lo} tema). Untuk setiap tema, berikan nama tema yang padat (maksimal 5 kata), deskripsi konteks 1-2 kalimat, daftar sub-tema spesifik, serta daftar ID respons yang mendukung tema tersebut.
 
 ATURAN OPERASIONAL:
 1. Deteksi bahasa dominan dari respons survei; tulis nama tema, deskripsi, dan sub-tema dalam bahasa dominan tersebut (Bahasa Indonesia atau Bahasa Inggris).
@@ -198,7 +287,8 @@ ATURAN OPERASIONAL:
 3. Satu respons survei dapat dikaitkan dengan lebih dari satu tema jika memuat beberapa gagasan yang berbeda.
 4. Gunakan nilai ID respons persis sesuai nomor indeks yang diberikan; dilarang membuat atau mengubah nomor ID respons.
 5. Normalisasikan istilah slang, bahasa tidak baku, atau singkatan lokal ke dalam frasa baku pada penamaan tema.
-6. Keluaran WAJIB berupa objek JSON murni yang valid sesuai skema yang ditentukan, tanpa pembuka, penutup, atau teks percakapan tambahan apa pun.
+6. Setiap respons WAJIB dikaitkan ke minimal satu tema. Respons yang tidak cocok dengan tema mana pun (misalnya ucapan singkat tanpa makna tematik) dikelompokkan ke satu tema khusus bernama "{OTHERS_NAME}"; tema "{OTHERS_NAME}" tidak dihitung dalam batas jumlah tema di atas.
+7. Keluaran WAJIB berupa objek JSON murni yang valid sesuai skema yang ditentukan, tanpa pembuka, penutup, atau teks percakapan tambahan apa pun.
 
 SKEMA FORMAT JSON KELUARAN:
 {{
@@ -217,7 +307,8 @@ CONTOH FEW-SHOT (DATA ILUSTRATIF):
 Masukan:
 [
   {{"id": 1, "text": "Penjelasan dosen sangat jelas dan komunikatif, namun tugas mingguan terasa terlalu banyak dan membebani."}},
-  {{"id": 2, "text": "Materi kuliah kecerdasan buatan sangat mutakhir dan relevan dengan industri, tetapi praktikum di lab perlu ditambah."}}
+  {{"id": 2, "text": "Materi kuliah kecerdasan buatan sangat mutakhir dan relevan dengan industri, tetapi praktikum di lab perlu ditambah."}},
+  {{"id": 3, "text": "Oke."}}
 ]
 Keluaran:
 {{
@@ -235,6 +326,13 @@ Keluaran:
       "description": "Apresiasi terhadap kemutakhiran silabus kurikulum yang disertai kebutuhan peningkatan jam praktikum di laboratorium.",
       "subthemes": ["Silabus sesuai industri", "Kebutuhan fasilitas praktikum"],
       "associated_response_ids": [2]
+    }},
+    {{
+      "theme_id": "T3",
+      "theme_name": "{OTHERS_NAME}",
+      "description": "Respons yang tidak cocok dengan tema lain.",
+      "subthemes": [],
+      "associated_response_ids": [3]
     }}
   ]
 }}
@@ -390,88 +488,99 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
     def merge_themes(
         self,
         batch_results: Sequence[Sequence[Dict[str, Any]]],
+        expected_ids: Optional[Sequence[int]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Menggabungkan dan membatasi tema lintas batch (Algoritma 3.1).
 
         Tahap A menggabungkan tema serupa lintas batch berdasarkan kemiripan
-        kosinus embedding >= theta. Tahap B menyaring tema dengan dukungan di
-        bawah s_min ke tema penampung "Lainnya" dan menggabungkan pasangan tema
-        paling mirip secara berulang hingga jumlah tema tidak melebihi M.
+        kosinus embedding >= theta. Tahap B (lihat _limit_themes) memindahkan
+        tema berdukungan kecil serta respons yang belum bertema ke tema
+        penampung "Lainnya", lalu menggabungkan pasangan tema hingga jumlah node
+        sesuai mode (otomatis menurut data, atau target pilihan pengguna).
 
         Args:
             batch_results: Daftar hasil per batch, masing-masing berisi daftar tema.
+            expected_ids: Seluruh ID respons yang seharusnya tercakup. Bila
+                diberikan, ID yang tidak dimiliki tema mana pun dimasukkan ke
+                "Lainnya" (pengaman bila LLM melewatkan respons).
 
         Returns:
             Daftar tema global dengan theme_id yang sudah dinomori ulang.
         """
         candidates: List[Dict[str, Any]] = []
+        llm_others_ids: List[Any] = []
+        llm_others_sub: List[str] = []
         for batch in batch_results or []:
             for theme in batch or []:
+                name = str(theme.get("theme_name") or "")
+                ids = list(theme.get("associated_response_ids") or [])
+                subs = list(theme.get("subthemes") or [])
+                if name.strip().lower() in _OTHERS_ALIASES:
+                    # Tema "Lainnya" dari LLM tidak ikut digabung secara semantik.
+                    llm_others_ids = self._union_items(llm_others_ids, ids)
+                    llm_others_sub = self._union_items(llm_others_sub, subs)
+                    continue
                 candidates.append(
                     {
-                        "theme_name": str(theme.get("theme_name") or ""),
+                        "theme_name": name,
                         "description": str(theme.get("description") or ""),
-                        "subthemes": list(theme.get("subthemes") or []),
-                        "associated_response_ids": list(
-                            theme.get("associated_response_ids") or []
-                        ),
+                        "subthemes": subs,
+                        "associated_response_ids": ids,
                     }
                 )
-
-        if not candidates:
-            return []
-
-        # --- Tahap A: Penggabungan tema serupa ---
-        texts = [f"{c['theme_name']}. {c['description']}".strip() for c in candidates]
-        vectors = self.embed_content(texts)
-
-        order = sorted(
-            range(len(candidates)),
-            key=lambda i: len(candidates[i]["associated_response_ids"]),
-            reverse=True,
-        )
 
         merged: List[Dict[str, Any]] = []
         merged_vecs: List[List[float]] = []
 
-        for idx in order:
-            cand = candidates[idx]
-            vec = vectors[idx]
+        if candidates:
+            # --- Tahap A: Penggabungan tema serupa ---
+            texts = [f"{c['theme_name']}. {c['description']}".strip() for c in candidates]
+            vectors = self.embed_content(texts)
 
-            if not merged:
-                merged.append(self._copy_theme(cand))
-                merged_vecs.append(vec)
-                continue
-
-            sims = [self._cosine(vec, mv) for mv in merged_vecs]
-            best = max(range(len(sims)), key=lambda i: sims[i])
-
-            if sims[best] >= self.merge_threshold:
-                target = merged[best]
-                target["associated_response_ids"] = self._union_items(
-                    target["associated_response_ids"],
-                    cand["associated_response_ids"],
-                )
-                target["subthemes"] = self._union_items(
-                    target["subthemes"],
-                    cand["subthemes"],
-                )
-                merged_vecs[best] = self._normalize(
-                    [a + b for a, b in zip(merged_vecs[best], vec)]
-                )
-            else:
-                merged.append(self._copy_theme(cand))
-                merged_vecs.append(vec)
-
-        # --- Tahap B: Pembatasan jumlah tema ---
-        if self.min_support is not None or self.max_themes is not None:
-            merged = self._limit_themes(merged, merged_vecs)
-        else:
-            merged.sort(
-                key=lambda t: len(t["associated_response_ids"]),
+            order = sorted(
+                range(len(candidates)),
+                key=lambda i: len(candidates[i]["associated_response_ids"]),
                 reverse=True,
             )
+
+            for idx in order:
+                cand = candidates[idx]
+                vec = vectors[idx]
+
+                if not merged:
+                    merged.append(self._copy_theme(cand))
+                    merged_vecs.append(vec)
+                    continue
+
+                sims = [self._cosine(vec, mv) for mv in merged_vecs]
+                best = max(range(len(sims)), key=lambda i: sims[i])
+
+                if sims[best] >= self.merge_threshold:
+                    target = merged[best]
+                    target["associated_response_ids"] = self._union_items(
+                        target["associated_response_ids"],
+                        cand["associated_response_ids"],
+                    )
+                    target["subthemes"] = self._union_items(
+                        target["subthemes"],
+                        cand["subthemes"],
+                    )
+                    merged_vecs[best] = self._normalize(
+                        [a + b for a, b in zip(merged_vecs[best], vec)]
+                    )
+                else:
+                    merged.append(self._copy_theme(cand))
+                    merged_vecs.append(vec)
+
+        # --- Tahap B: Pembatasan jumlah tema (selalu dijalankan) ---
+        merged = self._limit_themes(
+            merged,
+            merged_vecs,
+            seed_others_ids=llm_others_ids,
+            seed_others_subthemes=llm_others_sub,
+            expected_ids=expected_ids,
+        )
 
         for i, theme in enumerate(merged, start=1):
             theme["theme_id"] = f"T{i}"
@@ -482,21 +591,54 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
         self,
         themes: List[Dict[str, Any]],
         vectors: List[List[float]],
+        seed_others_ids: Optional[Sequence[Any]] = None,
+        seed_others_subthemes: Optional[Sequence[str]] = None,
+        expected_ids: Optional[Sequence[int]] = None,
     ) -> List[Dict[str, Any]]:
         """
-        Menjalankan Tahap B Algoritma 3.1: memindahkan tema berdukungan < s_min
-        ke tema penampung 'Lainnya' dan menggabungkan pasangan tema paling mirip
-        hingga jumlah tema akhir tidak melebihi M (max_themes).
-        """
-        others_ids: List[Any] = []
-        others_subthemes: List[str] = []
+        Menjalankan Tahap B Algoritma 3.1 (versi hibrid).
 
-        # B1: Penyaringan dukungan minimum (s_min)
+        B0. Pengaman cakupan: ID respons yang tidak dimiliki tema mana pun
+            (dan bukan bagian "Lainnya" dari LLM) dimasukkan ke "Lainnya".
+            Dilakukan lebih dulu karena keberadaan "Lainnya" menentukan batas
+            efektif jumlah tema; penggabungan tema tidak mengubah himpunan
+            respons yang sudah bertema sehingga hasilnya setara dengan
+            pengecekan sesudah penggabungan.
+        B1. Tema berdukungan < s_min dipindahkan ke "Lainnya".
+        B2. Penggabungan berulang pasangan tema paling mirip (kosinus):
+              - batas atas: selama jumlah tema > M_efektif (selalu digabung);
+              - mode otomatis: selama kemiripan terbaik >= merge_floor dan
+                jumlah tema > batas bawah efektif.
+        B3. "Lainnya" ditempatkan paling akhir; laporan dan peringatan disimpan.
+        """
+        others_ids: List[Any] = list(seed_others_ids or [])
+        others_subthemes: List[str] = list(seed_others_subthemes or [])
+        themes = [t for t in themes]
+        vectors = [v for v in vectors]
+
+        # B0: pengaman respons tanpa tema
+        n_expected = 0
+        n_unassigned = 0
+        if expected_ids is not None:
+            expected = set(int(i) for i in expected_ids)
+            n_expected = len(expected)
+            assigned = set()
+            for t in themes:
+                assigned.update(self._as_int_set(t["associated_response_ids"]))
+            assigned.update(self._as_int_set(others_ids))
+            unassigned = sorted(expected - assigned)
+            n_unassigned = len(unassigned)
+            if unassigned:
+                others_ids = self._union_items(others_ids, unassigned)
+
+        # B1: dukungan minimum
+        n_moved_small = 0
         if self.min_support is not None:
             kept: List[Dict[str, Any]] = []
             kept_vecs: List[List[float]] = []
             for theme, vec in zip(themes, vectors):
                 if len(theme["associated_response_ids"]) < self.min_support:
+                    n_moved_small += 1
                     others_ids = self._union_items(
                         others_ids, theme["associated_response_ids"]
                     )
@@ -510,65 +652,90 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
                     kept_vecs.append(vec)
             themes, vectors = kept, kept_vecs
 
-        # B2-B3: Penggabungan berulang hingga |T| <= M_efektif
-        if self.max_themes is not None:
-            has_others = bool(others_ids or others_subthemes)
-            m_effective = max(0, self.max_themes - 1 if has_others else self.max_themes)
+        # B2: penggabungan
+        has_others = bool(others_ids or others_subthemes)
+        offset = 1 if has_others else 0
+        cap = (
+            max(1, self.max_themes - offset) if self.max_themes is not None else None
+        )
+        min_regular = max(1, self.min_themes - offset)
+        use_floor = self.target_themes is None and self.merge_floor is not None
+        n_merge_cap = 0
+        n_merge_floor = 0
 
-            while len(themes) > m_effective and len(themes) >= 2:
-                best_pair: Optional[Tuple[int, int]] = None
-                best_score: Tuple[float, int] = (-float("inf"), -1)
-
-                for i in range(len(themes)):
-                    for j in range(i + 1, len(themes)):
-                        sim = self._cosine(vectors[i], vectors[j])
-                        combined_count = len(
-                            self._union_items(
-                                themes[i]["associated_response_ids"],
-                                themes[j]["associated_response_ids"],
-                            )
+        while len(themes) >= 2:
+            best_pair: Optional[Tuple[int, int]] = None
+            best_score: Tuple[float, int] = (-float("inf"), -1)
+            for i in range(len(themes)):
+                for j in range(i + 1, len(themes)):
+                    sim = self._cosine(vectors[i], vectors[j])
+                    combined_count = len(
+                        self._union_items(
+                            themes[i]["associated_response_ids"],
+                            themes[j]["associated_response_ids"],
                         )
-                        score = (sim, combined_count)
-                        if score > best_score:
-                            best_score = score
-                            best_pair = (i, j)
+                    )
+                    score = (sim, combined_count)
+                    if score > best_score:
+                        best_score = score
+                        best_pair = (i, j)
+            if best_pair is None:
+                break
 
-                if best_pair is None:
-                    break
+            over_cap = cap is not None and len(themes) > cap
+            by_floor = (
+                use_floor
+                and best_score[0] >= self.merge_floor
+                and len(themes) > min_regular
+            )
+            if not (over_cap or by_floor):
+                break
+            if over_cap:
+                n_merge_cap += 1
+            else:
+                n_merge_floor += 1
 
-                i, j = best_pair
-                # Pertahankan tema dengan dukungan lebih besar sebagai induk (a).
-                if len(themes[j]["associated_response_ids"]) > len(
-                    themes[i]["associated_response_ids"]
-                ):
-                    idx_a, idx_b = j, i
-                else:
-                    idx_a, idx_b = i, j
+            i, j = best_pair
+            # Pertahankan tema dengan dukungan lebih besar sebagai induk (a).
+            if len(themes[j]["associated_response_ids"]) > len(
+                themes[i]["associated_response_ids"]
+            ):
+                idx_a, idx_b = j, i
+            else:
+                idx_a, idx_b = i, j
 
-                theme_a = themes[idx_a]
-                theme_b = themes[idx_b]
-                n_a = max(1, len(theme_a["associated_response_ids"]))
-                n_b = max(1, len(theme_b["associated_response_ids"]))
+            theme_a = themes[idx_a]
+            theme_b = themes[idx_b]
+            n_a = max(1, len(theme_a["associated_response_ids"]))
+            n_b = max(1, len(theme_b["associated_response_ids"]))
 
-                theme_a["associated_response_ids"] = self._union_items(
-                    theme_a["associated_response_ids"],
-                    theme_b["associated_response_ids"],
-                )
-                theme_a["subthemes"] = self._union_items(
-                    theme_a["subthemes"],
-                    [theme_b["theme_name"]] if theme_b["theme_name"] else [],
-                    theme_b["subthemes"],
-                )
-                vectors[idx_a] = self._normalize(
-                    [
-                        n_a * va + n_b * vb
-                        for va, vb in zip(vectors[idx_a], vectors[idx_b])
-                    ]
-                )
+            theme_a["associated_response_ids"] = self._union_items(
+                theme_a["associated_response_ids"],
+                theme_b["associated_response_ids"],
+            )
+            theme_a["subthemes"] = self._union_items(
+                theme_a["subthemes"],
+                [theme_b["theme_name"]] if theme_b["theme_name"] else [],
+                theme_b["subthemes"],
+            )
+            vectors[idx_a] = self._normalize(
+                [
+                    n_a * va + n_b * vb
+                    for va, vb in zip(vectors[idx_a], vectors[idx_b])
+                ]
+            )
+            del themes[idx_b]
+            del vectors[idx_b]
 
-                del themes[idx_b]
-                del vectors[idx_b]
+        max_pair_sim: Optional[float] = None
+        if len(themes) >= 2:
+            max_pair_sim = max(
+                self._cosine(vectors[i], vectors[j])
+                for i in range(len(themes))
+                for j in range(i + 1, len(themes))
+            )
 
+        # B3: urutkan, tambahkan "Lainnya", catat laporan
         themes.sort(
             key=lambda t: len(t["associated_response_ids"]),
             reverse=True,
@@ -578,14 +745,55 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
             themes.append(
                 {
                     "theme_id": "",
-                    "theme_name": "Lainnya",
+                    "theme_name": OTHERS_NAME,
                     "description": (
-                        "Kumpulan tema dengan dukungan respons di bawah ambang minimum."
+                        "Respons yang tidak cocok dengan tema lain, tema dengan "
+                        "dukungan di bawah ambang minimum, dan respons yang belum "
+                        "ditandai oleh model."
                     ),
                     "subthemes": others_subthemes,
                     "associated_response_ids": others_ids,
                 }
             )
+
+        n_final = len(themes)
+        warn_list: List[str] = []
+        if self.target_themes is not None and n_final < self.target_themes:
+            warn_list.append(
+                f"Data hanya mendukung {n_final} node, kurang dari target "
+                f"{self.target_themes}; tema tidak dipecah paksa."
+            )
+        elif n_final < self.min_themes:
+            warn_list.append(
+                f"Jumlah node akhir ({n_final}) kurang dari min_themes "
+                f"({self.min_themes}); data tampak hanya mendukung sedikit topik."
+            )
+        for msg in warn_list:
+            warnings.warn(msg, UserWarning, stacklevel=3)
+        self.warnings = warn_list
+
+        n_covered_by_llm = n_expected - n_unassigned
+        self.report = {
+            "mode": self.mode,
+            "n_responses": n_expected,
+            "n_unassigned_by_llm": n_unassigned,
+            "coverage_llm_pct": (
+                round(100.0 * n_covered_by_llm / n_expected, 1) if n_expected else None
+            ),
+            "n_in_lainnya": len(others_ids),
+            "n_moved_small_themes": n_moved_small,
+            "n_merges_by_cap": n_merge_cap,
+            "n_merges_by_floor": n_merge_floor,
+            "max_pair_similarity": (
+                round(max_pair_sim, 4) if max_pair_sim is not None else None
+            ),
+            "n_themes_final": n_final,
+            "min_themes": self.min_themes,
+            "max_themes": self.max_themes,
+            "target_themes": self.target_themes,
+            "merge_floor": self.merge_floor,
+            "warnings": list(warn_list),
+        }
 
         return themes
 
@@ -655,6 +863,16 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
         return text.strip()
 
     @staticmethod
+    def _as_int_set(items: Sequence[Any]) -> set:
+        out = set()
+        for x in items or []:
+            try:
+                out.add(int(x))
+            except (TypeError, ValueError):
+                continue
+        return out
+
+    @staticmethod
     def _union_items(*sequences: Sequence[Any]) -> List[Any]:
         """Menggabungkan urutan item secara terurut tanpa duplikasi."""
         seen = set()
@@ -701,5 +919,6 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
             h = int.from_bytes(digest, "little") % dim
             vec[h] += 1.0
         return vec
+
 
 LLMEngine = LLMExtractionEngine
