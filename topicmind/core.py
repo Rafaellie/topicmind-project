@@ -51,6 +51,7 @@ class SurveyTopicMindMap:
         max_themes: Optional[int] = 9,
         min_support: Optional[int] = 2,
         seed: Optional[int] = 42,
+        cache_dir: Optional[str] = None,
         min_themes: int = 3,
         target_themes: Optional[int] = None,
         merge_floor: Optional[float] = 0.70,
@@ -77,6 +78,8 @@ class SurveyTopicMindMap:
                 (default: 2). Tema di bawah nilai ini dipindahkan ke "Lainnya".
             seed: Seed pembangkitan opsional untuk menekan variasi antar-eksekusi
                 (default: 42; set None untuk menonaktifkan).
+            cache_dir: Folder cache jawaban LLM/embedding agar eksekusi ulang
+                dengan masukan dan parameter sama menghasilkan keluaran identik.
             min_themes: Batas bawah jumlah node akhir (3..20, default 3).
             target_themes: Bila diisi (3..20), pengguna memilih jumlah node
                 akhir termasuk "Lainnya"; None = mode otomatis menurut data.
@@ -102,6 +105,7 @@ class SurveyTopicMindMap:
             max_themes=max_themes,
             min_support=min_support,
             seed=self.seed,
+            cache_dir=cache_dir,
             min_themes=min_themes,
             target_themes=target_themes,
             merge_floor=merge_floor,
@@ -330,6 +334,7 @@ class SurveyTopicMindMap:
                 "extraction_report": self.get_extraction_report(),
                 "temperature": self.llm_engine.temperature,
                 "seed": self.seed,
+                "cache_dir": self.llm_engine.cache_dir,
                 "batch_size": self.llm_engine.batch_size,
                 "max_retries": self.llm_engine.max_retries,
                 "n_responses": len(self.responses),

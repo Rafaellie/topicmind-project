@@ -67,7 +67,7 @@ class LLMExtractionEngine:
            pembangkitan tema.
         2) embedding_model (str): nama model embedding untuk penggabungan tema
            lintas batch.
-        3) temperature (float): parameter pembangkitan, bernilai 0,0.
+        3) temperature (float): parameter pembangkitan, bernilai 0,2.
         4) batch_size (int): jumlah respons per batch.
         5) max_retries (int): batas percobaan ulang pada galat jaringan atau HTTP 429.
         6) merge_threshold (float): ambang kemiripan kosinus theta untuk
@@ -99,6 +99,7 @@ class LLMExtractionEngine:
         max_themes: Optional[int] = MAX_THEMES,
         min_support: Optional[int] = 2,
         seed: Optional[int] = 42,
+        cache_dir: Optional[str] = None,
         min_themes: int = HARD_MIN_THEMES,
         target_themes: Optional[int] = None,
         merge_floor: Optional[float] = 0.70,
@@ -122,6 +123,11 @@ class LLMExtractionEngine:
                 penyaringan dukungan minimum tidak dijalankan.
             seed: Seed pembangkitan opsional untuk menekan variasi keluaran LLM
                 antar-eksekusi (default: 42; set None untuk menonaktifkan).
+            cache_dir: Folder cache jawaban LLM dan embedding. Bila diisi, setiap
+                panggilan disimpan berdasarkan hash (prompt, model, temperature,
+                seed); eksekusi ulang dengan masukan dan parameter yang sama
+                memakai jawaban tersimpan sehingga hasilnya identik (deterministik)
+                dan tidak memanggil API. None = tanpa cache.
             min_themes: Batas bawah jumlah node akhir (3..20, default 3). Tema
                 tidak digabung lebih lanjut oleh aturan kemiripan bila jumlahnya
                 sudah mencapai batas ini. Tema tidak dapat dipecah paksa; bila
@@ -149,6 +155,9 @@ class LLMExtractionEngine:
         self.seed = int(seed) if seed is not None else None
         self.used_models: List[str] = []
         self.used_embedding_model: Optional[str] = None
+        self.cache_dir = cache_dir
+        self.cache_hits = 0
+        self.cache_misses = 0
         self.min_themes = int(min_themes)
         self.target_themes = int(target_themes) if target_themes is not None else None
         self.merge_floor = float(merge_floor) if merge_floor is not None else None
@@ -341,6 +350,42 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
 {input_batch_json}
 """
 
+    # ------------------------------------------------------------------ #
+    # Cache (reprodusibilitas)                                           #
+    # ------------------------------------------------------------------ #
+    def _cache_path(self, kind: str, payload: Dict[str, Any]) -> Optional[str]:
+        if not self.cache_dir:
+            return None
+        raw = json.dumps(payload, sort_keys=True, ensure_ascii=False)
+        digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:32]
+        return os.path.join(self.cache_dir, f"{kind}_{digest}.json")
+
+    def _cache_get(self, kind: str, payload: Dict[str, Any]) -> Optional[Any]:
+        path = self._cache_path(kind, payload)
+        if path and os.path.exists(path):
+            try:
+                with open(path, "r", encoding="utf-8") as f:
+                    value = json.load(f)["value"]
+                self.cache_hits += 1
+                return value
+            except (OSError, ValueError, KeyError):
+                return None
+        return None
+
+    def _cache_put(self, kind: str, payload: Dict[str, Any], value: Any) -> None:
+        path = self._cache_path(kind, payload)
+        if not path:
+            return
+        try:
+            os.makedirs(self.cache_dir, exist_ok=True)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"value": value}, f, ensure_ascii=False)
+            os.replace(tmp, path)
+            self.cache_misses += 1
+        except OSError:
+            pass
+
     def call_api(self, prompt: str) -> str:
         """
         Mengirimkan prompt ke layanan LLM eksternal dengan exponential backoff.
@@ -357,6 +402,16 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
         Raises:
             RuntimeError: Bila seluruh model pada rantai cadangan gagal.
         """
+        cache_payload = {
+            "prompt": prompt,
+            "model": self.model_name,
+            "temperature": self.temperature,
+            "seed": self.seed,
+        }
+        cached = self._cache_get("llm", cache_payload)
+        if cached is not None:
+            return cached
+
         if not self.client:
             if not self.api_key:
                 raise ValueError(
@@ -394,6 +449,7 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
                                 f"[i] Model '{self.model_name}' tidak tersedia/sibuk; "
                                 f"beralih ke model cadangan '{model_target}'."
                             )
+                    self._cache_put("llm", cache_payload, raw_text)
                     return raw_text
                 except Exception as exc:  # noqa: BLE001
                     last_exception = exc
@@ -817,6 +873,11 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
         if not texts:
             return []
 
+        emb_payload = {"texts": texts, "model": self.embedding_model}
+        cached_vecs = self._cache_get("emb", emb_payload)
+        if cached_vecs is not None and len(cached_vecs) == len(texts):
+            return [self._normalize(v) for v in cached_vecs]
+
         if self.client:
             for model_target in self._embedding_chain():
                 try:
@@ -830,6 +891,7 @@ DATA RESPONS SURVEI YANG HARUS DIANALISIS:
                     ]
                     if len(vectors) == len(texts):
                         self.used_embedding_model = model_target
+                        self._cache_put("emb", emb_payload, vectors)
                         return [self._normalize(v) for v in vectors]
                 except Exception:  # noqa: BLE001
                     continue

@@ -167,3 +167,86 @@ def test_extract_themes_end_to_end_with_mock_llm():
     names = [t["theme_name"] for t in out["themes"]]
     assert names[-1] == OTHERS_NAME
     assert e.report["n_responses"] == 8 and e.report["n_in_lainnya"] == 5
+
+
+# ---------------------------------------------------------------- cache / determinisme
+class _Resp:
+    def __init__(self, text):
+        self.text = text
+
+
+class _Emb:
+    def __init__(self, values):
+        self.values = values
+
+
+class _EmbResult:
+    def __init__(self, vecs):
+        self.embeddings = [_Emb(v) for v in vecs]
+
+
+class FlakyClient:
+    """Klien tiruan non-deterministik: setiap panggilan memberi jawaban berbeda."""
+
+    def __init__(self):
+        self.n_llm = 0
+        self.n_emb = 0
+        outer = self
+
+        class Models:
+            def generate_content(self, model, contents, config):
+                outer.n_llm += 1
+                k = outer.n_llm
+                return _Resp(json.dumps({"themes": [
+                    {"theme_id": "T1", "theme_name": f"Tema variasi {k}",
+                     "description": "d", "subthemes": ["s"],
+                     "associated_response_ids": [0, 1, 2]}]}))
+
+            def embed_content(self, model, contents):
+                outer.n_emb += 1
+                return _EmbResult([[1.0 + outer.n_emb, float(i)] for i, _ in enumerate(contents)])
+
+        self.models = Models()
+
+
+def _engine(tmp_path, client):
+    e = LLMExtractionEngine(api_key="x", batch_size=50, min_support=None, cache_dir=str(tmp_path))
+    e.client = client
+    return e
+
+
+def test_cache_makes_reruns_identical_and_skips_api(tmp_path):
+    pytest.importorskip("google.genai")
+    texts = [f"respons {i}" for i in range(6)]
+    c1 = FlakyClient()
+    out1 = _engine(tmp_path, c1).extract_themes(texts)
+    assert c1.n_llm == 1
+
+    c2 = FlakyClient()  # sesi baru, klien baru yang akan memberi jawaban berbeda
+    e2 = _engine(tmp_path, c2)
+    out2 = e2.extract_themes(texts)
+    assert out2 == out1
+    assert c2.n_llm == 0 and c2.n_emb == 0 and e2.cache_hits >= 1
+
+
+def test_without_cache_flaky_llm_differs(tmp_path):
+    pytest.importorskip("google.genai")
+    texts = [f"respons {i}" for i in range(6)]
+    e1 = LLMExtractionEngine(api_key="x", min_support=None)
+    e1.client = FlakyClient()
+    e2 = LLMExtractionEngine(api_key="x", min_support=None)
+    e2.client = FlakyClient()
+    e2.client.n_llm = 5
+    assert e1.extract_themes(texts) != e2.extract_themes(texts)
+
+
+def test_cache_key_changes_with_parameters(tmp_path):
+    pytest.importorskip("google.genai")
+    texts = [f"respons {i}" for i in range(6)]
+    c1 = FlakyClient()
+    _engine(tmp_path, c1).extract_themes(texts)
+    c2 = FlakyClient()
+    e2 = LLMExtractionEngine(api_key="x", min_support=None, seed=7, cache_dir=str(tmp_path))
+    e2.client = c2
+    e2.extract_themes(texts)
+    assert c2.n_llm == 1  # seed beda -> cache tidak dipakai
